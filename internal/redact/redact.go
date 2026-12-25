@@ -32,9 +32,9 @@ var (
 // name. An @ further on, in a path or a pin, is taken for that end: hiding
 // part of a path is better than showing part of a password.
 //
-// Two forms are read as having no password, because they are also valid
-// without one: a number, a slash and whitespace (https://host:8443/x), and a
-// number, a slash and a last @name (https://host:8443/x/@name).
+// A number followed by a path and then whitespace, or by a path and a last
+// /@name, is read as a port (https://host:8443/x, https://host:8443/x/@name),
+// although a password with a space or a repo with no path could look the same.
 func URLs(s string) string {
 	var b strings.Builder
 	for {
@@ -62,25 +62,37 @@ func passwordEnd(user, rest string) int {
 	if strings.HasPrefix(rest, hidden+"@") {
 		return len(hidden) // already hidden
 	}
-	isPort := port.MatchString(rest)
-	if isPort {
-		// Only an @ in the same word can make the number part of a password.
+	if port.MatchString(rest) {
+		// Only an @ in the same word makes the number part of a password.
+		word := rest
 		if i := strings.IndexAny(rest, " \t\r\n"); i >= 0 {
-			rest = rest[:i]
+			word = rest[:i]
 		}
-	} else if m := nextURL.FindStringIndex(rest); m != nil && strings.Contains(rest[:m[0]], "@") {
+		if lastEnd(word) < 0 {
+			return -1
+		}
+	}
+	if m := nextURL.FindStringIndex(rest); m != nil && strings.Contains(rest[:m[0]], "@") {
 		rest = rest[:m[0]]
 	}
-	last := strings.LastIndex(rest, "@")
-	for at := last; at >= 0; at = strings.LastIndex(rest[:at], "@") {
-		if !setBefore.MatchString(rest[:at]) || !setAfter.MatchString(rest[at:]) {
+	if at := lastEnd(rest); at >= 0 {
+		return at
+	}
+	// Every @ can start a skill set's name. After a user that already ended
+	// (ssh://git@host:path/@name), it does.
+	if strings.Contains(user, "@") {
+		return -1
+	}
+	return strings.LastIndex(rest, "@")
+}
+
+// lastEnd is the index of the last @ in s that doesn't start a skill set's
+// name, or -1.
+func lastEnd(s string) int {
+	for at := strings.LastIndex(s, "@"); at >= 0; at = strings.LastIndex(s[:at], "@") {
+		if !setBefore.MatchString(s[:at]) || !setAfter.MatchString(s[at:]) {
 			return at
 		}
 	}
-	// Every @ can start a set's name. After a port, or a user that already
-	// ended (ssh://git@host:path/@name), it does.
-	if isPort || strings.Contains(user, "@") {
-		return -1
-	}
-	return last
+	return -1
 }

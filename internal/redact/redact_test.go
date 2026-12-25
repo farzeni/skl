@@ -1,6 +1,9 @@
 package redact
 
-import "testing"
+import (
+	"regexp"
+	"testing"
+)
 
 // docs/reference/repos.md "How a reference is stored": "skl drops the password
 // and keeps the user". What skl prints follows the same rule.
@@ -31,6 +34,7 @@ func TestURLs(t *testing.T) {
 		{"https://you:123/ret@h/x", "https://you:xxxxx@h/x"}, // not a port
 		{"https://you:123#ret@h/x", "https://you:xxxxx@h/x"},
 		{"https://you:123@h/x", "https://you:xxxxx@h/x"},
+		{"https://you:11/@ @h/x", "https://you:xxxxx@h/x"},
 
 		// In a sentence, and more than one.
 		{"fatal: unable to access 'https://you:s3cret@h/x/': refused", "fatal: unable to access 'https://you:xxxxx@h/x/': refused"},
@@ -76,4 +80,27 @@ func TestURLs(t *testing.T) {
 			t.Errorf("URLs(%q) = %q, want it unchanged the second time", got, again)
 		}
 	}
+}
+
+// Every short password made of the characters that end or split a URL is hidden
+// whole, but for the forms the comment on URLs and passwordEnd name: one that
+// starts with a space, and one that reads as a port and a path, then a space.
+func TestURLsHidesAnyPassword(t *testing.T) {
+	const chars = `a1/#@':?" `
+	likePort := regexp.MustCompile(`^(?: |[0-9]*(?:[/?#'":][^@ ]*)?(?:/@[a1]+(?:#[^@ ]*)?)? )`)
+	const want = "https://you:xxxxx@git.example.com/you/skills"
+	var try func(password string, more int)
+	try = func(password string, more int) {
+		in := "https://you:" + password + "@git.example.com/you/skills"
+		if got := URLs(in); got != want && !likePort.MatchString(password) {
+			t.Errorf("URLs(%q) = %q, want %q", in, got, want)
+		}
+		if more == 0 || t.Failed() {
+			return
+		}
+		for _, c := range chars {
+			try(password+string(c), more-1)
+		}
+	}
+	try("", 4)
 }
