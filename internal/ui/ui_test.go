@@ -279,6 +279,8 @@ func TestClean(t *testing.T) {
 		{"rtl\u202eoverride", "rtloverride"},
 		{"café", "café"},
 		{"bad\xffutf8", "bad�utf8"},
+		{"https://you:s3\ncret@h/x", "https://you:xxxxx@h/x"}, // a repo URL's password
+		{"https:\x1b[0m//you:s3cret@h/x", "https://you:xxxxx@h/x"},
 	}
 	for _, tt := range tests {
 		if got := Clean(tt.in); got != tt.want {
