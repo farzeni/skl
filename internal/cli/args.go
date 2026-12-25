@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/farzeni/skl/internal/errs"
+	"github.com/farzeni/skl/internal/redact"
 )
 
 // Flag is a flag a command accepts. A flag with a Value placeholder takes a
@@ -63,6 +64,8 @@ func parse(words []string, known []Flag) (in Input, err error) {
 			}
 			f, ok := find(known, name)
 			if !ok {
+				// Cut only once the password is hidden: a URL's may hold a "=".
+				name, _, _ = strings.Cut(redact.URLs(w[2:]), "=")
 				fail(errs.Usagef("", "unknown flag --%s", name))
 				continue
 			}

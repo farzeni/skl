@@ -215,7 +215,9 @@ func TestParseRepoErrorHidesPassword(t *testing.T) {
 		{"https://you:s3cret@git.example.com/team//skills", "https://you:xxxxx@git.example.com/team//skills"},
 		{"ftp://you:s3cret@git.example.com/you/skills", "ftp://you:xxxxx@git.example.com/you/skills"},
 		{"https://you:@git.example.com/you/skills#dev", "https://you:xxxxx@git.example.com/you/skills#dev"}, // an empty password too
-		{"https://you@git.example.com/you/skills#dev", "https://you@git.example.com/you/skills#dev"},        // a user alone stays
+		{"https://you:s3/cret@git.example.com/you/skills", "https://you:xxxxx@git.example.com/you/skills"},  // unescaped
+		{"https://you:s3#cret@git.example.com/you/skills", "https://you:xxxxx@git.example.com/you/skills"},
+		{"https://you@git.example.com/you/skills#dev", "https://you@git.example.com/you/skills#dev"}, // a user alone stays
 		{"you/skills#dev", "you/skills#dev"},
 	} {
 		_, err := ParseRepo(tt.word, httpsOpts)

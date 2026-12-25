@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/farzeni/skl/internal/redact"
 	"github.com/farzeni/skl/internal/selector"
 )
 
@@ -36,14 +37,22 @@ type Ref struct {
 // word is a repo on the default host: whether it names a vault skill instead
 // is the caller's call.
 func Parse(word string, o Options) (Ref, error) {
-	r := Ref{Input: HidePassword(word)}
+	r := Ref{Input: redact.URLs(word)}
 	fail := func(why string) error {
 		return fmt.Errorf("%s %w: %s", r.Input, ErrNotRef, why)
+	}
+	// shown is a part of word, for fail to name. A password with an unescaped #
+	// or / is split like the rest of word, so a part Input hides stays hidden.
+	shown := func(s string) string {
+		if !strings.Contains(r.Input, s) {
+			return "part of it"
+		}
+		return s
 	}
 
 	rest, pin, pinned := strings.Cut(word, "#")
 	if pinned && !validPin(pin) {
-		return Ref{}, fail("#" + pin + " isn't a tag, branch or commit")
+		return Ref{}, fail(shown("#"+pin) + " isn't a tag, branch or commit")
 	}
 	repoWord, inner, split := cutPath(rest)
 	var hasSet bool
@@ -58,12 +67,12 @@ func Parse(word string, o Options) (Ref, error) {
 	r.Pin, r.split = pin, split
 
 	if hasSet && !selector.ValidName(r.Set) {
-		return Ref{}, fail("@" + r.Set + " isn't a valid skill set name")
+		return Ref{}, fail(shown("@"+r.Set) + " isn't a valid skill set name")
 	}
 	if inner != "" {
 		for part := range strings.SplitSeq(inner, "/") {
 			if !validPathPart(part) {
-				return Ref{}, fail(inner + " isn't a path inside a repo")
+				return Ref{}, fail(shown(inner) + " isn't a path inside a repo")
 			}
 		}
 	}
@@ -144,27 +153,6 @@ func validPin(pin string) bool {
 	return !strings.ContainsFunc(pin, func(c rune) bool {
 		return unicode.IsSpace(c) || unicode.IsControl(c) || strings.ContainsRune(`~^:?*[\`, c)
 	})
-}
-
-// HidePassword replaces the password in a URL's user info with xxxxx, so the
-// word is safe to print; the user stays. The rest, and any word that isn't a
-// URL, stays as typed.
-func HidePassword(word string) string {
-	i := strings.Index(word, "://")
-	if i < 0 || isPath(word) {
-		return word
-	}
-	authority := word[i+3:]
-	if end := strings.IndexAny(authority, "/#"); end >= 0 {
-		authority = authority[:end]
-	}
-	at := strings.LastIndex(authority, "@")
-	colon := strings.Index(authority, ":")
-	if at < 0 || colon < 0 || colon > at {
-		return word
-	}
-	start := i + 3 + colon + 1
-	return word[:start] + "xxxxx" + word[i+3+at:]
 }
 
 // Canonical is the reference as skl stores it (repos.md "How a reference is

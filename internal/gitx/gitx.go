@@ -23,6 +23,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/farzeni/skl/internal/redact"
 )
 
 // DefaultTimeout bounds each git call that may contact a remote: "each git
@@ -104,7 +106,11 @@ func (g *Git) run(ctx context.Context, dir, input string, args, extra []string) 
 
 // exec runs git with env as its whole environment.
 func (g *Git) exec(ctx context.Context, dir, input string, args, env []string) (string, error) {
-	line := "git " + HidePasswords(strings.Join(args, " "))
+	shown := make([]string, len(args)) // each on its own: an argument can hold a space
+	for i, arg := range args {
+		shown[i] = redact.URLs(arg)
+	}
+	line := "git " + strings.Join(shown, " ")
 	if dir == "" {
 		g.log.DebugContext(ctx, line)
 	} else {
@@ -175,7 +181,7 @@ func (g *Git) exec(ctx context.Context, dir, input string, args, env []string) (
 	}
 	// git's message reaches the user, so no password in a URL survives in it,
 	// whatever git's version prints.
-	e := &Error{Args: args, Stdout: stdout.String(), Stderr: HidePasswords(stderr.String()), Code: -1, err: err}
+	e := &Error{Args: args, Stdout: stdout.String(), Stderr: redact.URLs(stderr.String()), Code: -1, err: err}
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		e.Code = exit.ExitCode()
 	}

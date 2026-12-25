@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	"github.com/farzeni/skl/internal/redact"
 )
 
 // ErrNotRepo is a word that is none of the forms of a repo.
@@ -70,7 +72,7 @@ func ParseRepo(word string, o Options) (Repo, error) {
 		}
 	}
 	if !ok {
-		return Repo{}, fmt.Errorf("%s %w", HidePassword(word), ErrNotRepo)
+		return Repo{}, fmt.Errorf("%s %w", redact.URLs(word), ErrNotRepo)
 	}
 	return r, nil
 }
@@ -113,7 +115,7 @@ func (r *Repo) parseURL(word string) bool {
 	if err != nil || u.Fragment != "" || strings.Contains(u.Path, "//") {
 		return false
 	}
-	r.URL, r.Input = word, HidePassword(word)
+	r.URL, r.Input = word, redact.URLs(word)
 	switch u.Scheme {
 	case "file":
 		return r.setLocal(filepath.Clean(u.Path))
