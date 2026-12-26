@@ -20,6 +20,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/term"
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/farzeni/skl/internal/redact"
 )
 
 // Options are what New needs from the process.
@@ -330,8 +332,13 @@ func (u *UI) Nested(items []Item) {
 
 // Clean makes text safe to print on one line, wherever it came from: a skill's
 // folder name, a frontmatter field, a message from git. It removes escape sequences
-// and control characters, and puts names that are one name in one form, NFC.
-func Clean(s string) string {
+// and control characters, puts names that are one name in one form, NFC, and hides
+// the password in a repo URL (docs/reference/repos.md "How a reference is stored").
+// Every line ui prints goes through it, so no message can show a password.
+func Clean(s string) string { return redact.URLs(cleanText(s)) }
+
+// cleanText is Clean without hiding passwords.
+func cleanText(s string) string {
 	s = ansi.Strip(strings.ToValidUTF8(s, "\uFFFD"))
 	s = strings.Map(func(r rune) rune {
 		switch {
@@ -349,9 +356,9 @@ func Clean(s string) string {
 func cleanLines(s string) string {
 	lines := strings.Split(s, "\n")
 	for i, l := range lines {
-		lines[i] = Clean(l)
+		lines[i] = cleanText(l)
 	}
-	return strings.Join(lines, "\n")
+	return redact.URLs(strings.Join(lines, "\n"))
 }
 
 // Warn prints "! <msg> · <hint>". A warning never changes the exit code.

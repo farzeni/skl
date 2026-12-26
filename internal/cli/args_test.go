@@ -68,6 +68,7 @@ func TestParseErrors(t *testing.T) {
 		args  []string // still collected after the mistake
 	}{
 		{"unknown flag", []string{"use", "--frob", "a"}, "unknown flag --frob", []string{"use", "a"}},
+		{"unknown flag, a URL with = in its password", []string{"use", "--https://you:s3=cret@h/x"}, "unknown flag --https://you:xxxxx@h/x", []string{"use"}},
 		{"three dashes", []string{"---yes"}, "unknown flag ---yes", nil},
 		{"value flag at the end", []string{"import", "x", "--group"}, "--group needs a group", []string{"import", "x"}},
 		{"value flag before a flag", []string{"import", "--group", "--yes"}, "--group needs a group", []string{"import"}},

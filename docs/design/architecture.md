@@ -130,6 +130,7 @@ skl/
 │   ├── selector/   # parse selectors         (pure)
 │   ├── resolve/    # selectors → skill list  (pure)
 │   ├── ref/        # repo references → URLs  (pure)
+│   ├── redact/     # hide the password in a URL (pure)
 │   ├── config/     # config.toml, SKL_* env, paths
 │   ├── state/      # state.json, generations, the lock
 │   ├── vault/      # groups, skill sets, commits

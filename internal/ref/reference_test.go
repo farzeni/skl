@@ -490,6 +490,24 @@ func TestParseInput(t *testing.T) {
 	}
 }
 
+// A password with an unescaped # or / splits like the rest of the word, and
+// the error names no piece of it.
+func TestParseErrorHidesPassword(t *testing.T) {
+	for _, word := range []string{
+		"https://you:s3#cret@git.example.com:8443/t/s", "https://you:s3//cret@git.example.com/t/ s",
+		"https://you:s3/cret@git.example.com/t/s", "https://you:s3cret@git.example.com/t/s#a..b",
+		"https://you:s3cret/@git.example.com/t/s",
+	} {
+		_, err := Parse(word, httpsOpts)
+		if !errors.Is(err, ErrNotRef) {
+			t.Fatalf("Parse(%q) = %v, want ErrNotRef", word, err)
+		}
+		if msg := err.Error(); strings.Contains(msg, "s3") || strings.Contains(msg, "cret") || !strings.Contains(msg, "https://you:xxxxx@git.example.com") {
+			t.Errorf("Parse(%q) error = %q, shows the password or not the URL", word, msg)
+		}
+	}
+}
+
 // skl init takes a repo only: "skl init you/skills#dev is a usage error",
 // and so is any path or skill set. ParseRepo keeps rejecting them.
 func TestParseRepoTakesNoRefParts(t *testing.T) {
