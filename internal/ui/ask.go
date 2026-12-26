@@ -60,6 +60,7 @@ func (u *UI) Ask(ctx context.Context, q Question) (int, error) {
 	if q.cancel() < 0 {
 		return 0, fmt.Errorf("question %q has no answer %q to cancel with", q.Prompt, q.Cancel)
 	}
+	q.Prompt = Clean(q.Prompt)
 	switch {
 	case q.Terminal && !u.interactive:
 		return 0, ErrNoTerminal
