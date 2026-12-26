@@ -1,12 +1,15 @@
 name: Release
 
 # A pushed v* tag builds skl for Linux and macOS and publishes the binaries
-# and checksums as a GitHub release, with .goreleaser.yaml.
+# and checksums as a GitHub release, with .goreleaser.yaml. It stops first if
+# the tagged commit isn't on main or CI hasn't passed on it.
 on:
   push:
     tags: ["v*"]
 
 permissions:
+  # The check reads the CI runs.
+  actions: read
   contents: write
 
 jobs:
@@ -17,6 +20,9 @@ jobs:
         with:
           # GoReleaser needs the tags and history for the version and changelog.
           fetch-depth: 0
+      - run: .github/scripts/check-release-commit.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/setup-go@v7
         with:
           go-version: 1.26.x
@@ -29,4 +35,7 @@ jobs:
           version: v2.19.0
           args: release --clean
         env:
+          # Without it, GoReleaser picks among all the tags on the commit, and
+          # takes v0.1.0-rc.1 over v0.1.0.
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
