@@ -44,7 +44,7 @@ func Foreigners(homeRoot string, targets []config.Target) ([]Foreign, error) {
 			if err != nil {
 				return nil, err
 			}
-			fm, _ := readForeignName(path)
+			fm, _ := readName(path)
 			out = append(out, Foreign{
 				Target: t, Dir: dir, Folder: name, Name: fm, Link: info.Mode()&os.ModeSymlink != 0,
 			})

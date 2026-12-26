@@ -1,6 +1,7 @@
 package load
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -114,5 +115,70 @@ func TestInspectOrder(t *testing.T) {
 	}
 	if want := []string{current[0].Name, current[1].Name, "zzz"}; !slices.Equal(names, want) {
 		t.Errorf("order = %q, want %q", names, want)
+	}
+}
+
+// skill-sets.md "Skills skl didn't create": "With the agents target, skl skips its own
+// copy for such a folder the same way, and warns ... only when the contents differ."
+// What's compared is the skill that would have loaded there.
+func TestSkipSame(t *testing.T) {
+	const theirs = "---\nname: x\n---\n"
+	x := resolve.Skill{Group: "o", Folder: "x"}
+	other := resolve.Skill{Group: "o", Folder: "a"}
+	named := resolve.Skill{Group: "g", Folder: "b", Name: "x"}
+	for _, tt := range []struct {
+		name   string
+		target config.Target
+		folder string // someone else's, holding theirs
+		vault  string // the vault skill that holds theirs too
+		skills []resolve.Skill
+		want   map[string]bool // each skipped skill → Same
+	}{
+		{"same", config.Agents, "a", "g/a", []resolve.Skill{{Group: "g", Folder: "a"}}, map[string]bool{"g/a": true}},
+		{"other contents", config.Agents, "a", "o/a", []resolve.Skill{{Group: "g", Folder: "a"}}, map[string]bool{"g/a": false}},
+		{"the claude target always warns", config.Claude, "a", "g/a", []resolve.Skill{{Group: "g", Folder: "a"}}, map[string]bool{"g/a": false}},
+		{"the winner is the same", config.Agents, "a", "o/a", []resolve.Skill{{Group: "g", Folder: "a"}, other}, map[string]bool{"g/a": true, "o/a": true}},
+		{"only the loser is the same", config.Agents, "a", "g/a", []resolve.Skill{{Group: "g", Folder: "a"}, other}, map[string]bool{"g/a": true, "o/a": false}},
+		{"another skill needs the folder's other name", config.Agents, "a", "g/b", []resolve.Skill{{Group: "g", Folder: "a"}, named}, map[string]bool{"g/a": false, "g/b": true}},
+		{"no vault folder to compare", config.Agents, "x", "g/a", []resolve.Skill{x}, map[string]bool{"o/x": false}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			write(t, filepath.Join(f.vault, "o/a/SKILL.md"), "other\n", 0o644)
+			write(t, filepath.Join(f.vault, tt.vault, "SKILL.md"), theirs, 0o644)
+			write(t, filepath.Join(SkillsDir(f.home, tt.target), tt.folder, "SKILL.md"), theirs, 0o644)
+			in := Input{Vault: f.vault, Result: result(t, tt.skills...), Targets: []config.Target{tt.target}, HomeRoot: f.home}
+			plan, err := Compute(t.Context(), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen, err := Inspect(t.Context(), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for by, skips := range map[string][]Skip{"Compute": plan.Skipped, "Inspect": seen.Skipped} {
+				got := map[string]bool{}
+				for _, s := range skips {
+					got[s.Skill.String()] = s.Same
+				}
+				if !maps.Equal(got, tt.want) {
+					t.Errorf("%s: %v, want %v", by, got, tt.want)
+				}
+			}
+			if len(seen.Foreign) != 0 {
+				t.Errorf("Foreign = %q", seen.Foreign)
+			}
+		})
+	}
+}
+
+// Without the agents target, ~/.agents/skills is only looked at for the warning: one
+// skl can't read, or that is no folder, doesn't stop the report.
+func TestInspectHiddenUnreadable(t *testing.T) {
+	f := newFixture(t)
+	current := f.load(t, f.a)
+	write(t, SkillsDir(f.home, config.Agents), "a file", 0o644)
+	if got := f.inspect(t, current, f.a); len(got.Hidden) != 0 || len(got.Loaded) != 1 {
+		t.Errorf("%+v", got)
 	}
 }

@@ -59,7 +59,7 @@ func every(u *UI) {
 	u.Change(Replaced, "pr-review", "someone/pr-review replaces review/pr-review")
 	u.Change(Unloaded, "writing/changelog", "")
 	u.Warn("2 changes not pushed", "skl sync")
-	u.Warn("pdf   hidden in opencode by ~/.agents/skills/pdf", "skl drop someone/pdf")
+	u.Warn("pdf   hidden in opencode by ~/.agents/skills/pdf", "move ~/.agents/skills/pdf aside, then skl sync")
 	u.Error("someone/agent-skills/pdf is someone else's skill", "skl learn someone/agent-skills/pdf")
 	u.Error("can't reach github.com (Could not resolve host)", "")
 	u.Done("generation 14 · skl rollback to undo")

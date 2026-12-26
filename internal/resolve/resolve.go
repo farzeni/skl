@@ -22,6 +22,9 @@ type Skill struct {
 // String returns the skill as "group/folder".
 func (s Skill) String() string { return s.Group + "/" + s.Folder }
 
+// Clashes reports whether two skills share a name, so only one of them can load.
+func (s Skill) Clashes(o Skill) bool { return foldNames(s).clashes(foldNames(o)) }
+
 // names holds a skill's names in the form they compare in, selector.Fold.
 type names struct {
 	folder, name string
