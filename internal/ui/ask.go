@@ -20,14 +20,17 @@ var ErrNeedsAnswer = errors.New("needs an answer")
 // ErrNoTerminal is a question only a terminal answers, asked without one.
 var ErrNoTerminal = errors.New("needs a terminal")
 
+// ErrNotByYes is a question only a terminal answers, asked on one but with --yes.
+var ErrNotByYes = errors.New("isn't answered by --yes")
+
 // Question is one question and its answers. The first answer is the
 // default: the one --yes and Enter take.
 type Question struct {
 	Prompt  string // "Add it?"
 	Answers []string
 	// Terminal is a question only a terminal answers, such as how to resolve
-	// a sync conflict: --yes doesn't take its first answer, and without a
-	// terminal Ask returns ErrNoTerminal for the caller to stop as it must.
+	// a sync conflict. Ask doesn't ask it without a terminal (ErrNoTerminal) or
+	// with --yes (ErrNotByYes), for the caller to stop as it must.
 	Terminal bool
 	// Cancel is the answer Ctrl-C takes: the one that changes nothing. Empty,
 	// it's the last answer.
@@ -44,7 +47,8 @@ func (q Question) cancel() int {
 
 // Ask returns the index of the answer picked (commands.md "Questions").
 //   - With --yes, it returns 0 and prints nothing, unless q.Terminal.
-//   - A q.Terminal question without a terminal returns ErrNoTerminal.
+//   - A q.Terminal question without a terminal returns ErrNoTerminal, --yes or
+//     not, and with --yes on a terminal ErrNotByYes.
 //   - Without a terminal on stdin and stderr, it returns
 //     "✗ <prompt> needs an answer · <command> --yes", before anything changes.
 //   - On a terminal, ← → or Tab move and Enter picks; the line then collapses
@@ -64,7 +68,9 @@ func (u *UI) Ask(ctx context.Context, q Question) (int, error) {
 	switch {
 	case q.Terminal && !u.interactive:
 		return 0, ErrNoTerminal
-	case u.yes && !q.Terminal:
+	case q.Terminal && u.yes:
+		return 0, ErrNotByYes
+	case u.yes:
 		return 0, nil
 	case !u.interactive:
 		return 0, u.needsAnswer(q)

@@ -167,11 +167,15 @@ func TestAskTerminalOnly(t *testing.T) {
 			t.Errorf("yes=%v: printed %q", yes, stderr.String())
 		}
 	}
-	// On a terminal, --yes still asks: the typed answer counts.
+	// On a terminal, --yes stops it too, and without --yes the typed answer counts.
 	var stderr strings.Builder
 	u := newUI(Options{Stdin: strings.NewReader("abort\n"), Stdout: io.Discard, Stderr: &stderr, Yes: true},
 		colorprofile.NoTTY, 80, true)
 	u.dumb = true
+	if _, err := u.Ask(context.Background(), resolve); !errors.Is(err, ErrNotByYes) || stderr.Len() != 0 {
+		t.Errorf("Ask with --yes = %v, printed %q; want ErrNotByYes and nothing", err, stderr.String())
+	}
+	u.yes = false
 	if i, err := u.Ask(context.Background(), resolve); i != 1 || err != nil {
 		t.Errorf("Ask = %d, %v; want 1 (abort)", i, err)
 	}

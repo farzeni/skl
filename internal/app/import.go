@@ -135,6 +135,9 @@ func (a *App) findImports(idx *vault.Index, root string, names []string) ([]load
 	for _, name := range names {
 		i := slices.IndexFunc(all, func(f load.Foreign) bool { return selector.Fold(f.Folder) == selector.Fold(name) })
 		if i < 0 {
+			if err := a.holdsSkills(root, name); err != nil {
+				return nil, err
+			}
 			if s, ok := vaultSkillNamed(idx, name, ""); ok {
 				return nil, a.alreadyInVault(name, s, load.SkillsDir(root, a.cfg.Targets[0]))
 			}
@@ -153,6 +156,24 @@ func (a *App) findImports(idx *vault.Index, root string, names []string) ([]load
 		found = append(found, f)
 	}
 	return found, nil
+}
+
+// holdsSkills is the ✗ line for a folder that isn't a skill but has some inside: skl
+// imports only top-level skill folders (docs/guide/skills.md "Add a skill you made").
+func (a *App) holdsSkills(root, name string) error {
+	dir, n, err := load.HoldsSkills(root, a.cfg.Targets, name)
+	if err != nil {
+		return a.shownPaths(err)
+	}
+	if n == 0 {
+		return nil
+	}
+	skills := "1 skill"
+	if n > 1 {
+		skills = fmt.Sprintf("%d skills", n)
+	}
+	return errs.Hint(fmt.Errorf("%s isn't a skill: no SKILL.md, and it holds %s", ui.Clean(name), skills),
+		"move the ones you want into "+a.shown(dir)+", then skl import <name>")
 }
 
 func (a *App) alreadyInVault(name string, s resolve.Skill, dir string) error {
