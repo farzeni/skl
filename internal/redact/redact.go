@@ -16,6 +16,8 @@ var (
 	userStart = regexp.MustCompile(`://(?:[^\s/?#:\[]|\[[0-9A-Fa-f:.]*\])*:`)
 	// port is what follows that colon when it can be a host's port.
 	port = regexp.MustCompile(`^[0-9]{0,5}(?:[\s/?#'",.:;)]|$)`)
+	// portPath is a port and the start of a path.
+	portPath = regexp.MustCompile(`^[0-9]+/`)
 	// nextURL starts another URL, so the text before it is judged on its own.
 	nextURL = regexp.MustCompile(`[\s'"(][A-Za-z][A-Za-z0-9+.-]*://`)
 	// A skill set, as .../@name after a repo or @name and -@name among
@@ -32,9 +34,12 @@ var (
 // name. An @ further on, in a path or a pin, is taken for that end: hiding
 // part of a path is better than showing part of a password.
 //
-// A number followed by a path and then whitespace, or by a path and a last
-// /@name, is read as a port (https://host:8443/x, https://host:8443/x/@name),
-// although a password with a space or a repo with no path could look the same.
+// A number and a path after the colon are read as a port and a path, not as a
+// password, unless a later @ in the same word has a / after it: a pin or a set
+// has an @ of its own (https://host:8443/x#pkg@1.2.0). So a password that starts
+// with digits and a slash is shown in a URL with no path after the host
+// (https://you:123/pw@host), which can't be a repo, and may be if it also holds
+// a space.
 func URLs(s string) string {
 	var b strings.Builder
 	for {
@@ -67,6 +72,12 @@ func passwordEnd(user, rest string) int {
 		word := rest
 		if i := strings.IndexAny(rest, " \t\r\n"); i >= 0 {
 			word = rest[:i]
+		}
+		// After a port and a path, only an @ with a / after it, as before a
+		// host and its path, or one that ends the word, which starts no name.
+		// https://host:8443/x#pkg@1.2.0 has neither.
+		if portPath.MatchString(word) && !strings.HasSuffix(word, "@") {
+			word = word[:strings.LastIndex(word, "/")+1]
 		}
 		if lastEnd(word) < 0 {
 			return -1

@@ -47,7 +47,7 @@ func TestURLs(t *testing.T) {
 		{"skl init https://you:s3cret@h/x @base -@team", "skl init https://you:xxxxx@h/x @base -@team"},
 		// An @ that can't be told from the password's end hides more.
 		{"https://you:s3cret@h/x#v1@y", "https://you:xxxxx@y"},
-		{"https://git.example.com:443/team/skills@v1", "https://git.example.com:xxxxx@v1"},
+		{"https://you:123/ret@h/x#v1@y", "https://you:xxxxx@y"},
 
 		// No password: nothing changes.
 		{"https://you@h/you/skills", ""},
@@ -62,6 +62,14 @@ func TestURLs(t *testing.T) {
 		{"https://h:8443/team/skills/@backend#v1", ""},
 		{"skl init https://h:8443/you/skills @base", ""},
 		{"https://h:8443/x: ask you@example.com", ""},
+		{"https://h:8443/t/s//pdf#pkg@1.2.0", ""},
+		{"ssh://git@h:2222/t/s//pdf#pkg@1.2.0", ""},
+		{"https://h:8443/t/s//pdf#pkg@1.2.0 is someone else's skill", ""},
+		{"https://h:443/team/skills@v1", ""},
+		// The exception: digits and a slash, and no path after the host. It
+		// can't be a repo, and reads as a port and a path.
+		{"https://you:123/ret@h", ""},
+		{"https://you:123/ret/@h", ""},
 		{"https://[::1]:8443/x @base", ""},
 		{"can't reach https://h: ask you@example.com", ""},
 		{"unable to access 'https://h': ask you@example.com", ""},
@@ -87,7 +95,7 @@ func TestURLs(t *testing.T) {
 // starts with a space, and one that reads as a port and a path, then a space.
 func TestURLsHidesAnyPassword(t *testing.T) {
 	const chars = `a1/#@':?" `
-	likePort := regexp.MustCompile(`^(?: |[0-9]*(?:[/?#'":][^@ ]*)?(?:/@[a1]+(?:#[^@ ]*)?)? )`)
+	likePort := regexp.MustCompile(`^(?: |[0-9]*(?:[/?#'":][^@ ]*)?(?:/@[a1]+(?:#[^@ ]*)?)? |[0-9]+/[^ ]*@[^@/ ]+ )`)
 	const want = "https://you:xxxxx@git.example.com/you/skills"
 	var try func(password string, more int)
 	try = func(password string, more int) {
