@@ -2,6 +2,8 @@ import { defineConfig } from 'vitepress'
 
 export default defineConfig({
   title: 'skl',
+  // The site is served at https://farzeni.github.io/skl/.
+  base: '/skl/',
   description: 'Your agent skills, on any machine.',
   cleanUrls: true,
   lastUpdated: true,
