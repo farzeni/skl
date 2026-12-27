@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -91,6 +92,36 @@ func (g *Git) RunWithIndex(ctx context.Context, dir, index string, args ...strin
 		return "", err
 	}
 	return g.run(ctx, dir, "", args, []string{"GIT_INDEX_FILE=" + index})
+}
+
+// Setting is one git config setting, for RunWith.
+type Setting struct{ Key, Value string }
+
+// RunWith is RunInput with settings for this one call. They win over every config
+// file, and git passes them on to what it starts, such as the fetch of a partial
+// clone's missing files. They travel in the environment, so they are neither in
+// the arguments, which other users can list, nor in the debug log, nor in an
+// *Error: a key may hold a password (url.<url>.insteadOf).
+func (g *Git) RunWith(ctx context.Context, dir, input string, settings []Setting, args ...string) (string, error) {
+	if err := g.checkVersion(ctx); err != nil {
+		return "", err
+	}
+	return g.run(ctx, dir, input, args, settingsEnv(settings))
+}
+
+// settingsEnv is settings as git reads them from the environment, after any the
+// user's own environment holds.
+func settingsEnv(settings []Setting) []string {
+	n, err := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
+	if err != nil || n < 0 {
+		n = 0
+	}
+	env := make([]string, 0, 2*len(settings)+1)
+	for i, s := range settings {
+		k := strconv.Itoa(n + i)
+		env = append(env, "GIT_CONFIG_KEY_"+k+"="+s.Key, "GIT_CONFIG_VALUE_"+k+"="+s.Value)
+	}
+	return append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(n+len(settings)))
 }
 
 func (g *Git) run(ctx context.Context, dir, input string, args, extra []string) (string, error) {

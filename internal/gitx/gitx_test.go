@@ -1149,3 +1149,33 @@ func TestSSHFailures(t *testing.T) {
 		})
 	}
 }
+
+// RunWith's settings win over the user's config, add to what the environment
+// already sets, and stay out of the log and the arguments.
+func TestRunWith(t *testing.T) {
+	home := isolate(t)
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "skl.env")
+	t.Setenv("GIT_CONFIG_VALUE_0", "kept")
+	var log bytes.Buffer
+	g := New(slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	settings := []Setting{{"user.name", "Other"}, {"url.https://you:s3cret@example.com/.insteadOf", "x:"}}
+	out, err := g.RunWith(t.Context(), home, "", settings, "config", "--get-regexp", "^(user.name|skl.env|url.*)$")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"user.name Other\n", "skl.env kept\n", "url.https://you:s3cret@example.com/.insteadof x:\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in %q", want, out)
+		}
+	}
+	if strings.Contains(log.String(), "s3cret") {
+		t.Errorf("the log holds a setting: %s", log.String())
+	}
+	if out, err := g.RunWith(t.Context(), home, "a\n", nil, "stripspace"); err != nil || out != "a\n" {
+		t.Errorf("RunWith(stripspace) = %q, %v", out, err)
+	}
+	if out, err := g.Run(t.Context(), home, "config", "user.name"); err != nil || out != "Test\n" {
+		t.Errorf("the next call: %q, %v", out, err)
+	}
+}
