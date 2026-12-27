@@ -146,6 +146,8 @@ Two things always need a terminal, because the [engine](../guide/learn#who-does-
 
 When `--yes` was the reason, in a terminal, the hint is `· skl sync`.
 
+`skl save` stops the same way when saving an edited skill back to the vault [conflicts](../guide/skills#when-the-vault-changed-too): nothing changes, and `skl sync` asks how to resolve it.
+
 ## Output
 
 Every command uses the same marks:
