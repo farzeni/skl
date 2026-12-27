@@ -187,6 +187,10 @@ func TestFolderRefuses(t *testing.T) {
 		{"up", link("l", "../ok/SKILL.md"), outside},
 		{"far up", link("l", "../../../../../config.toml"), outside},
 		{"up after a name", link("l", "deep/../../x"), outside},
+		{
+			"up after a link", // up/../.. leaves the folder, though its text looks like it doesn't
+			sub("d", sub("e", link("up", "../..")+link("x", "up/../.."))), "s/d/e/x links outside the skill's folder",
+		},
 		{"into .git", link("l", "a/.Git/config"), outside},
 		{"huge target", link("l", strings.Repeat("a/", 4000)), outside},
 		{"nested", sub("d", link("l", "../../x")), "s/d/l links outside the skill's folder"},

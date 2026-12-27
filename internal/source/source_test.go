@@ -194,7 +194,7 @@ func TestFetchPins(t *testing.T) {
 	w.git(w.work, "tag", "light")
 	w.write("skills/pdf/v.txt", "two")
 	two := w.push()
-	w.git(w.work, "tag", "same")
+	w.git(w.work, "tag", "-a", "same", "-m", "same")
 	w.git(w.work, "push", "--quiet", "--tags", "origin")
 	w.git(w.work, "checkout", "--quiet", "-b", "dev")
 	w.write("skills/pdf/v.txt", "three")
@@ -425,6 +425,8 @@ func TestBrokenCloneIsMadeAgain(t *testing.T) {
 func TestUnreachable(t *testing.T) {
 	w := newWorld(t)
 	w.skill("skills/pdf", "pdf")
+	old := w.push()
+	w.skill("skills/csv", "csv")
 	w.push()
 	if _, err := w.c.Fetch(t.Context(), parse(t, "~/nope"), ""); !errors.Is(err, gitx.ErrNoAccess) {
 		t.Errorf("a missing repo: %v, want ErrNoAccess", err)
@@ -441,7 +443,7 @@ func TestUnreachable(t *testing.T) {
 		t.Errorf("a failed fetch left %v in the cache", entries)
 	}
 
-	k := w.fetch("")
+	k, short := w.fetch(""), w.fetch(old[:8])
 	if err := os.Rename(w.bare, w.bare+".away"); err != nil {
 		t.Fatal(err)
 	}
@@ -449,8 +451,10 @@ func TestUnreachable(t *testing.T) {
 		t.Errorf("gone: %v", err)
 	}
 	// The trees are here, so a folder name is found offline; its files aren't.
-	if p, err := k.Find(t.Context(), "pdf"); err != nil || p != "skills/pdf" {
-		t.Errorf("Find offline = %q, %v", p, err)
+	for _, k := range []*Checkout{k, short} {
+		if p, err := k.Find(t.Context(), "pdf"); err != nil || p != "skills/pdf" {
+			t.Errorf("Find offline = %q, %v", p, err)
+		}
 	}
 	if _, err := k.Folder(t.Context(), "skills/pdf"); !errors.Is(err, gitx.ErrUnreachable) {
 		t.Errorf("Folder offline: %v, want ErrUnreachable", err)
