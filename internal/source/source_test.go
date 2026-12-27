@@ -273,7 +273,6 @@ func TestCacheIsReused(t *testing.T) {
 	w.skill("skills/xls", "xls")
 	w.write("README.md", "hi")
 	w.push()
-	w.config("core.ignoreStat", "true") // git would take an edited file for unchanged
 
 	f := w.folder("", "skills/pdf")
 	tree := filepath.Join(w.cache, "local", w.home, "remotes/agent-skills/.git/tree")

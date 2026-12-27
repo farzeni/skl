@@ -127,11 +127,6 @@ var settings = []gitx.Setting{
 	{Key: "core.eol", Value: "lf"},
 	{Key: "core.fileMode", Value: "true"},
 	{Key: "core.symlinks", Value: "true"},
-	// Or a file edited in the cache could pass for the author's.
-	{Key: "core.checkStat", Value: "default"},
-	{Key: "core.ignoreStat", Value: "false"},
-	{Key: "core.trustctime", Value: "true"},
-	{Key: "sparse.expectFilesOutsideOfPatterns", Value: "false"},
 	{Key: "core.hooksPath", Value: os.DevNull},
 	{Key: "core.fsmonitor", Value: "false"},
 	{Key: "core.protectHFS", Value: "true"},
