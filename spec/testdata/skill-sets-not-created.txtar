@@ -1,0 +1,224 @@
+# docs/guide/skill-sets.md "Skills skl didn't create"
+
+remote you/skills seed
+exec skl init you/skills
+exec skl use someone/pdf data/sql-explain
+exec skl status
+cmp stdout clean.txt
+
+# "With the same contents, every agent reads the same files, so skl says nothing, in
+# `skl status` too."
+mkdir $HOME/.agents/skills/pdf
+cp seed/someone/pdf/SKILL.md $HOME/.agents/skills/pdf/SKILL.md
+exec skl status
+cmp stdout clean.txt
+! stderr .
+
+# "skl compares its contents with your vault's skill": an edit that isn't in the vault
+# yet is a change to save, not a difference.
+cp edited.md $HOME/.claude/skills/pdf/SKILL.md
+exec skl status
+stdout '^  pdf          someone/pdf       changed · skl sync$'
+! stdout 'hidden in opencode'
+
+# "warns only when the contents differ, for example after you edit the skill"
+exec skl sync
+exec skl status
+cmp stdout hidden.txt
+! stderr .
+
+# "opencode reads `~/.agents/skills` before `~/.claude/skills`. So even without the
+# `agents` target, `skl status` warns when a skill there that skl didn't create hides
+# one you loaded"
+# commands.md "`needs` holds the lines of `skl status` that need you, each with the
+# command that deals with it."
+exec skl status --json
+cmpenv stdout hidden.json
+! stderr .
+
+# "· move ~/.agents/skills/pdf aside, then skl sync"
+mkdir $WORK/aside
+exec mv $HOME/.agents/skills/pdf $WORK/aside/pdf
+exec skl sync
+exec skl status
+cmp stdout clean.txt
+
+# "or `npx skills update` changes theirs". Here the folder is a link, and any file
+# counts, not only SKILL.md.
+mkdir $WORK/theirs
+cp edited.md $WORK/theirs/SKILL.md
+symlink $HOME/.agents/skills/pdf -> $WORK/theirs
+exec skl status
+cmp stdout clean.txt
+cp own.md $WORK/theirs/reference.md
+exec skl status
+cmp stdout hidden.txt
+rm $HOME/.agents/skills/pdf
+
+# "Two skills clash when they share a name": a folder or a frontmatter name.
+mkdir $HOME/.agents/skills/reader
+cp edited.md $HOME/.agents/skills/reader/SKILL.md
+cp own.md $HOME/.agents/skills/reader/reference.md
+exec skl status
+stdout '^! pdf   hidden in opencode by ~/.agents/skills/reader$'
+stdout '^  · move ~/.agents/skills/reader aside, then skl sync$'
+rm $HOME/.agents/skills/reader
+
+# "hides one you loaded": not a skill you didn't load, and a folder with no SKILL.md
+# hides nothing. A link back to the loaded folder is that same folder.
+mkdir $HOME/.agents/skills/changelog $HOME/.agents/skills/pdf
+cp own.md $HOME/.agents/skills/changelog/SKILL.md
+cp own.md $HOME/.agents/skills/pdf/notes.md
+symlink $HOME/.agents/skills/sql-explain -> $HOME/.claude/skills/sql-explain
+cp own.md $HOME/.claude/skills/sql-explain/notes.md
+exec skl status
+! stdout 'hidden in opencode'
+rm $HOME/.claude/skills/sql-explain/notes.md
+rm $HOME/.agents/skills
+
+# With the `agents` target, a folder that's skl's own copy hides nothing.
+env SKL_TARGETS=claude,agents
+exec skl sync
+exists $HOME/.agents/skills/pdf/.skl-copy.toml
+exec skl status
+cmp stdout clean.txt
+
+# "With the `agents` target, skl skips its own copy for such a folder the same way, and
+# warns as for a hand-made skill above only when the contents differ."
+rm $HOME/.agents/skills/pdf
+mkdir $HOME/.agents/skills/pdf
+cp edited.md $HOME/.agents/skills/pdf/SKILL.md
+exec skl use someone/pdf
+cmp stderr use-same.txt
+! exists $HOME/.agents/skills/pdf/.skl-copy.toml
+exec skl add data/sql-explain --dry-run
+! stderr .
+exec skl add data/sql-explain
+! stderr 'skipped'
+exec skl status
+cmp stdout clean.txt
+! stderr .
+
+cp own.md $HOME/.agents/skills/pdf/SKILL.md
+exec skl status
+cmp stdout skipped.txt
+exec skl add data/sql-explain
+cmp stderr add-differs.txt
+cmp $HOME/.agents/skills/pdf/SKILL.md own.md
+
+# A hand-made folder in ~/.claude/skills warns whatever it holds: "If a hand-made skill
+# already has a name that a loaded skill needs, skl skips its own skill".
+env SKL_TARGETS=
+rm $HOME/.agents/skills/pdf $HOME/.claude/skills/pdf
+mkdir $HOME/.claude/skills/pdf
+cp edited.md $HOME/.claude/skills/pdf/SKILL.md
+exec skl status
+stdout '^! pdf   skipped: ~/.claude/skills/pdf is not in your vault$'
+
+# "Such a folder is often one `npx skills` installed, or the target of a link that
+# `skl import` replaced."
+env HOME=$WORK/home2
+env SKL_HOME=
+env SKL_TARGETS=claude,agents
+remote you/other
+mkdir $HOME/.agents/skills/pdf $HOME/.claude/skills
+cp edited.md $HOME/.agents/skills/pdf/SKILL.md
+symlink $HOME/.claude/skills/pdf -> ../../.agents/skills/pdf
+exec skl init you/other --yes
+cmp stderr init-link.txt
+exec skl status
+cmp stdout status-link.txt
+
+-- seed/someone/pdf/SKILL.md --
+---
+name: pdf
+description: Read PDFs
+---
+-- seed/data/sql-explain/SKILL.md --
+---
+name: sql-explain
+description: Explain a query
+---
+-- seed/writing/changelog/SKILL.md --
+---
+name: changelog
+description: Write a changelog
+---
+-- edited.md --
+---
+name: pdf
+description: Read PDFs, and forms
+---
+-- own.md --
+---
+description: Made by hand
+---
+-- clean.txt --
+loaded (user)  someone/pdf data/sql-explain
+  pdf          someone/pdf
+  sql-explain  data/sql-explain
+-- hidden.txt --
+loaded (user)  someone/pdf data/sql-explain
+  pdf          someone/pdf
+  sql-explain  data/sql-explain
+! pdf   hidden in opencode by ~/.agents/skills/pdf
+  · move ~/.agents/skills/pdf aside, then skl sync
+-- hidden.json --
+{
+  "generation": 3,
+  "scopes": [
+    {
+      "scope": "user",
+      "paths": [
+        "$HOME/.claude/skills"
+      ],
+      "selectors": [
+        "someone/pdf",
+        "data/sql-explain"
+      ],
+      "skills": [
+        {
+          "name": "pdf",
+          "skill": "someone/pdf"
+        },
+        {
+          "name": "sql-explain",
+          "skill": "data/sql-explain"
+        }
+      ]
+    }
+  ],
+  "sets": [],
+  "needs": [
+    {
+      "name": "pdf",
+      "state": "hidden in opencode by ~/.agents/skills/pdf",
+      "command": "move ~/.agents/skills/pdf aside, then skl sync"
+    }
+  ]
+}
+-- skipped.txt --
+loaded (user)  someone/pdf data/sql-explain
+  pdf          someone/pdf
+  sql-explain  data/sql-explain
+! pdf   skipped: ~/.agents/skills/pdf is not in your vault
+  · move ~/.agents/skills/pdf aside, then skl sync
+-- use-same.txt --
+→ load someone/pdf
+− sql-explain
+✓ generation 5 · skl rollback to undo
+-- add-differs.txt --
+! pdf   skipped: ~/.agents/skills/pdf is not in your vault
+  · move ~/.agents/skills/pdf aside, then skl sync
+✓ nothing to change
+-- init-link.txt --
+→ new vault you/other
+◇ replaced   link ~/.claude/skills/pdf with a copy
+◇ imported   pdf → you/
+◇ LICENSE    MIT, for the skills you write · edit LICENSE to change it
+! 1 change not pushed · skl sync
+✓ generation 1 · skl rollback to undo
+-- status-link.txt --
+loaded (user)  you
+  pdf       you/pdf
+vault       1 change not pushed · skl sync

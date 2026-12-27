@@ -31,13 +31,13 @@ exists $HOME/.agents/skills/notes/.skl-copy.toml
 exists $HOME/.agents/skills/pdf/.skl-copy.toml
 exists $HOME/.claude/skills/tidy/.skl-copy.toml
 
-# A skill skl didn't create, with the name of one it imports, sits in the other
-# target: the real run skips it there with a warning, and so does the plan.
+# A skill skl didn't create, with the name of one it imports and other contents, sits
+# in the other target: the real run skips it there with a warning, and so does the plan.
 env HOME=$WORK/home2
 env SKL_HOME=
 mkdir $HOME/.claude/skills/notes $HOME/.agents/skills/notes
 cp skill/notes.md $HOME/.claude/skills/notes/SKILL.md
-cp skill/notes.md $HOME/.agents/skills/notes/SKILL.md
+cp skill/other-notes.md $HOME/.agents/skills/notes/SKILL.md
 remote you/other
 exec skl init you/other --dry-run
 cmp stdout dry-skip.txt
@@ -50,6 +50,12 @@ cmp stderr real-skip.txt
 ---
 name: notes
 description: keep notes
+---
+body
+-- skill/other-notes.md --
+---
+name: notes
+description: someone else's notes
 ---
 body
 -- skill/pdf.md --

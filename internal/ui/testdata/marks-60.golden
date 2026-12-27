@@ -8,7 +8,7 @@
 − writing/changelog
 ! 2 changes not pushed · skl sync
 ! pdf   hidden in opencode by ~/.agents/skills/pdf
-  · skl drop someone/pdf
+  · move ~/.agents/skills/pdf aside, then skl sync
 ✗ someone/agent-skills/pdf is someone else's skill
   · skl learn someone/agent-skills/pdf
 ✗ can't reach github.com (Could not resolve host)
