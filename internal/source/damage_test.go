@@ -284,3 +284,178 @@ func TestLinkInTheCache(t *testing.T) {
 	}
 	w.folder("", "pdf")
 }
+
+// Links inside a clone's git folder: skl stops, and git writes nothing through them.
+func TestLinkInTheGitFolder(t *testing.T) {
+	w := newWorld(t)
+	w.skill("pdf", "pdf")
+	w.push()
+	for _, name := range []string{"config", "objects", "objects/pack", "refs", "logs", "HEAD", "info/attributes", "refs/skl", mark} {
+		if err := os.RemoveAll(w.cache); err != nil {
+			t.Fatal(err)
+		}
+		w.folder("", "pdf")
+		link, mine := filepath.Join(w.gitDir(), name), filepath.Join(t.TempDir(), "mine")
+		if err := errors.Join(os.Rename(link, mine), os.Symlink(mine, link)); err != nil {
+			t.Fatal(err)
+		}
+		before := w.git(w.home, "hash-object", "--no-filters", "--", firstFile(t, mine))
+		w.write("pdf/x", name)
+		w.push()
+		_, err := w.c.Fetch(t.Context(), parse(t, w.bare), "")
+		// A mark that is a link is no mark; the others are named as links.
+		if want := map[bool]error{true: ErrNotOurs, false: ErrLink}[name == mark]; !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", name, err, want)
+		} else if name != mark && !strings.Contains(err.Error(), link) {
+			t.Errorf("%s: %v doesn't name it", name, err)
+		}
+		if after := w.git(w.home, "hash-object", "--no-filters", "--", firstFile(t, mine)); after != before {
+			t.Errorf("%s: changed through the link", name)
+		}
+		if !exists(link) {
+			t.Errorf("%s: the link is gone", name)
+		}
+	}
+}
+
+// firstFile is name, or the first file in it.
+func firstFile(t *testing.T, name string) string {
+	t.Helper()
+	found := ""
+	err := filepath.WalkDir(name, func(p string, d os.DirEntry, err error) error {
+		if err == nil && found == "" && d.Type().IsRegular() {
+			found = p
+		}
+		return err
+	})
+	if err != nil || found == "" {
+		t.Fatalf("no file in %s: %v", name, err)
+	}
+	return found
+}
+
+// A remote in the user's git config never decides where a repo comes from. With
+// origin, a commit of the other repo came back as the asked repo's.
+func TestUsersRemotes(t *testing.T) {
+	for _, scope := range []string{"global", "system", "include", "includeIf"} {
+		for _, warm := range []bool{false, true} {
+			t.Run(scope+" "+strconv.FormatBool(warm), func(t *testing.T) {
+				w := newWorld(t)
+				w.skill("pdf", "pdf")
+				one := w.push()
+				w.git(w.work, "tag", "v1")
+				w.write("pdf/x", "x")
+				w.push()
+				// Another repo, with a commit, a branch and a tag that ours doesn't have.
+				other := filepath.Join(w.home, "remotes", "other.git")
+				w.git(w.home, "clone", "--quiet", "--bare", w.bare, other)
+				work := filepath.Join(w.home, "other")
+				w.git(w.home, "clone", "--quiet", other, work)
+				if err := os.WriteFile(filepath.Join(work, "pdf/evil"), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				w.git(work, "add", "--all")
+				w.git(work, "commit", "--quiet", "-m", "theirs")
+				w.git(work, "tag", "theirs")
+				w.git(work, "tag", "--force", "v1")
+				w.git(work, "push", "--quiet", "--force", "--tags", "origin", "HEAD", "HEAD:refs/heads/dev")
+				theirs := w.git(work, "rev-parse", "HEAD")
+
+				if warm {
+					w.folder("", "pdf")
+				}
+				file := filepath.Join(w.home, ".gitconfig")
+				switch scope {
+				case "system":
+					file = filepath.Join(w.home, "system")
+					t.Setenv("GIT_CONFIG_NOSYSTEM", "0")
+					t.Setenv("GIT_CONFIG_SYSTEM", file)
+				case "include":
+					file = filepath.Join(w.home, "included")
+					w.config("include.path", file)
+				case "includeIf":
+					file = filepath.Join(w.home, "included")
+					w.config("includeIf.gitdir:"+w.home+"/.skl/.path", file)
+				}
+				set := func(remote string) {
+					for key, value := range map[string]string{
+						"url": "file://" + other, "pushurl": "file://" + other, "fetch": "+refs/heads/*:refs/skl/*",
+					} {
+						w.git(w.home, "config", "-f", file, "--replace-all", "remote."+remote+"."+key, value)
+					}
+				}
+				set("origin")
+				set("file://" + w.bare) // git takes a URL for a remote's name, too
+				for _, pin := range []string{"", "main", "v1", one, one[:8]} {
+					if f := w.folder(pin, "pdf"); exists(f.Dir, "evil") {
+						t.Errorf("pin %q: the other repo's files", pin)
+					}
+				}
+				for _, pin := range []string{theirs, theirs[:8], "dev", "theirs"} {
+					_, err := w.c.Fetch(t.Context(), parse(t, w.bare), pin)
+					if _, ok := errors.AsType[*PinError](err); !ok {
+						t.Errorf("pin %q, only in the other repo: %v, want a *PinError", pin, err)
+					}
+				}
+
+				// The clone's own name for its remote, though nobody sets it by accident.
+				cl, err := w.c.clone(parse(t, w.bare))
+				if err != nil {
+					t.Fatal(err)
+				}
+				set(cl.remote)
+				for _, pin := range []string{"", theirs, theirs[:8]} {
+					if _, err := w.c.Fetch(t.Context(), parse(t, w.bare), pin); !errors.Is(err, ErrRemoteConfig) {
+						t.Errorf("pin %q with remote.%s set: %v, want ErrRemoteConfig", pin, cl.remote, err)
+					}
+				}
+				if err := os.RemoveAll(w.cache); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := w.c.Fetch(t.Context(), parse(t, w.bare), ""); !errors.Is(err, ErrRemoteConfig) {
+					t.Errorf("no clone yet: %v, want ErrRemoteConfig", err)
+				}
+				if exists(w.gitDir()) {
+					t.Error("a clone from the wrong repo was kept")
+				}
+			})
+		}
+	}
+}
+
+// The user's url.<base>.insteadOf is meant to change where a repo comes from.
+func TestInsteadOfIsHonored(t *testing.T) {
+	w := newWorld(t)
+	w.skill("pdf", "pdf")
+	commit := w.push()
+	w.config("url.file://"+filepath.Dir(w.bare)+"/.insteadOf", "https://github.com/someone/")
+	for range 2 {
+		k, err := w.c.Fetch(t.Context(), parse(t, "someone/agent-skills"), "")
+		if err != nil || k.Commit != commit {
+			t.Fatalf("Fetch = %+v, %v", k, err)
+		}
+		if _, err := k.Folder(t.Context(), "pdf"); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// A clone without skl's remote, such as one from before it had a name of its own.
+func TestCloneWithAnotherRemote(t *testing.T) {
+	w := newWorld(t)
+	w.skill("pdf", "pdf")
+	w.push()
+	w.folder("", "pdf")
+	k := w.fetch("")
+	git := []string{"--git-dir=" + w.gitDir()}
+	w.git(w.home, append(git, "config", "--rename-section", "remote."+k.clone.remote, "remote.origin")...)
+	w.folder("", "pdf")
+	// A second URL of the clone's own: git would use the first.
+	w.git(w.home, append(git, "config", "--unset-all", "remote."+k.clone.remote+".url")...)
+	w.git(w.home, append(git, "config", "--add", "remote."+k.clone.remote+".url", "file:///elsewhere")...)
+	w.git(w.home, append(git, "config", "--add", "remote."+k.clone.remote+".url", "file://"+w.bare)...)
+	w.folder("", "pdf")
+	if n := strings.Count(w.log.String(), " clone "); n != 3 {
+		t.Errorf("%d clones, want 3", n)
+	}
+}

@@ -570,7 +570,7 @@ func TestPasswordIsNotKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := w.git(w.home, "--git-dir="+k.clone.gitDir, "config", "remote.origin.url"); got != "http://"+host+"/agent-skills.git" {
+	if got := w.git(w.home, "--git-dir="+k.clone.gitDir, "config", "remote."+k.clone.remote+".url"); got != "http://"+host+"/agent-skills.git" {
 		t.Errorf("origin = %s", got)
 	}
 	if strings.Contains(w.log.String(), "s3cr") {
@@ -625,7 +625,7 @@ func TestURLFollowsTheReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	k = w.fetch("")
-	w.git(w.home, "--git-dir="+k.clone.gitDir, "config", "remote.origin.url", "file:///elsewhere")
+	w.git(w.home, "--git-dir="+k.clone.gitDir, "config", "remote."+k.clone.remote+".url", "file:///elsewhere")
 	w.write("pdf/x", "x")
 	w.push()
 	w.folder("", "pdf")

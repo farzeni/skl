@@ -55,6 +55,27 @@ func (r *cacheRoot) noLinks(name string) error {
 	return nil
 }
 
+// noLinksIn is noLinks for a clone's git folder and everything in it but the files
+// checked out in tree/: git would write through a link there. git makes none
+// itself, except HEAD with core.preferSymlinkRefs, which skl pins to false.
+func (r *cacheRoot) noLinksIn(gitDir string) error {
+	tree := filepath.Join(gitDir, "tree")
+	if err := r.noLinks(tree); err != nil {
+		return err
+	}
+	return fs.WalkDir(r.FS(), filepath.ToSlash(gitDir), func(p string, e fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return fmt.Errorf("cache: %w", err)
+		case e.Type()&fs.ModeSymlink != 0:
+			return fmt.Errorf("%s %w", filepath.Join(r.Name(), filepath.FromSlash(p)), ErrLink)
+		case p == filepath.ToSlash(tree):
+			return fs.SkipDir
+		}
+		return nil
+	})
+}
+
 // ours reports whether there is a folder called name, made by skl. One that skl
 // didn't make is an ErrNotOurs error.
 func (r *cacheRoot) ours(name string) (bool, error) {

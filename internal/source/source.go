@@ -18,6 +18,7 @@ import (
 	"context"
 	"crypto/sha1" //nolint:gosec // the size of git's checksums, not a security check
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -43,6 +44,9 @@ var (
 	// ErrNotOurs is a repo where a clone would be, without the mark skl leaves in
 	// the clones it makes. skl neither uses it nor deletes it.
 	ErrNotOurs = errors.New("is in skl's cache, but skl didn't make it")
+	// ErrRemoteConfig is a git config that has settings for the remote of one of
+	// skl's clones, which could make git fetch from another repo.
+	ErrRemoteConfig = errors.New("in your git config changes where skl fetches from")
 )
 
 // PinError is a pin that names nothing in the repo.
@@ -116,6 +120,7 @@ type clone struct {
 	cache  string // links resolved
 	rel    string // gitDir, inside the cache
 	gitDir string
+	remote string         // the remote's name in the clone
 	url    string         // what git is given and keeps: no password
 	secret []gitx.Setting // the URL with its password, if it has one
 }
@@ -132,6 +137,7 @@ var pinned = []string{
 	"core.symlinks=true",
 	"core.hooksPath=" + os.DevNull,
 	"core.fsmonitor=false",
+	"core.preferSymlinkRefs=false", // else git makes HEAD a link, which noLinksIn refuses
 	"core.protectHFS=true",
 	"core.protectNTFS=true",
 	"core.sparseCheckoutCone=true",
@@ -163,13 +169,24 @@ func (c *Cache) clone(repo ref.Repo) (*clone, error) {
 	}
 	cl := &clone{git: c.git, cache: dir, rel: filepath.Join(rel, ".git")}
 	cl.gitDir = filepath.Join(dir, cl.rel)
-	full := remoteURL(repo)
+	cl.remote = remoteName(repo.Local, rel)
+	full := cloneURL(repo)
 	cl.url = withoutPassword(full)
 	if cl.url != full {
 		// git keeps the short URL and reaches the full one.
 		cl.secret = []gitx.Setting{{Key: "url." + full + ".insteadOf", Value: cl.url}}
 	}
 	return cl, nil
+}
+
+// remoteName is the clone's name for its remote. It isn't origin: git adds a
+// remote.origin.url in the user's config to the clone's own, and fetches from the
+// user's. The name depends on the repo, so a clone made for another repo, which can
+// take the same place on a disk that ignores case, has no such remote and is made
+// again.
+func remoteName(local bool, rel string) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%t %s", local, rel))
+	return "skl-" + hex.EncodeToString(sum[:8])
 }
 
 // place is the repo's folder in the cache: "<host>/<path> for a remote
@@ -193,9 +210,9 @@ func place(repo ref.Repo) (string, error) {
 	return filepath.Join(parts...), nil
 }
 
-// remoteURL is what git clones. A repo on this machine goes through file://,
+// cloneURL is what git clones. A repo on this machine goes through file://,
 // because git ignores filters for plain paths; git decodes %xx in such a URL.
-func remoteURL(repo ref.Repo) string {
+func cloneURL(repo ref.Repo) string {
 	if repo.Local && !strings.HasPrefix(repo.URL, "file://") {
 		return "file://" + strings.ReplaceAll(repo.URL, "%", "%25")
 	}
@@ -220,12 +237,19 @@ func withoutPassword(s string) string {
 
 func (cl *clone) tree() string { return filepath.Join(cl.gitDir, "tree") }
 
-// run runs git on the clone.
+// run runs a git on the clone that may fetch, once it's sure where from.
 func (cl *clone) run(ctx context.Context, args ...string) (string, error) {
 	return cl.runInput(ctx, "", args...)
 }
 
 func (cl *clone) runInput(ctx context.Context, input string, args ...string) (string, error) {
+	url, err := cl.remoteURL(ctx, cl.gitDir)
+	if err != nil {
+		return "", err
+	}
+	if url != cl.url {
+		return "", errDamaged
+	}
 	return cl.git.RunWith(ctx, cl.tree(), input, cl.secret, cl.args(args)...)
 }
 
@@ -253,7 +277,7 @@ func withPins(args []string) []string {
 // skl has for files skl has, and send none.
 func (cl *clone) fetchFiles(ctx context.Context, hashes string) error {
 	_, err := cl.runInput(ctx, hashes, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "--quiet", "--no-tags",
-		"--no-write-fetch-head", "--filter=blob:none", "--stdin", "origin")
+		"--no-write-fetch-head", "--filter=blob:none", "--stdin", cl.remote)
 	return err
 }
 
@@ -272,7 +296,12 @@ var (
 // resolve asks the remote what pin names. A full hash is always a commit, so no
 // branch or tag can take its place. Then a tag wins over a branch, as in git.
 func (cl *clone) resolve(ctx context.Context, pin string) (target, error) {
-	args := []string{"ls-remote", "--", cl.url, "HEAD"}
+	if _, err := cl.remoteURL(ctx, ""); err != nil {
+		return target{}, err
+	}
+	// Under the remote's name: git would take a URL for a name too, and look for
+	// settings of a remote called that.
+	args := []string{"-c", "remote." + cl.remote + ".url=" + cl.url, "ls-remote", "--", cl.remote, "HEAD"}
 	tag, branch := "refs/tags/"+pin, "refs/heads/"+pin
 	if pin != "" {
 		args = append(args, tag, tag+"^{}", branch)
@@ -294,18 +323,18 @@ func (cl *clone) resolve(ctx context.Context, pin string) (target, error) {
 		}
 		return t, nil
 	}
-	hex := strings.ToLower(pin)
+	hash := strings.ToLower(pin)
 	switch {
-	case fullHash.MatchString(hex):
-		t.kind, t.hash = Commit, hex
+	case fullHash.MatchString(hash):
+		t.kind, t.hash = Commit, hash
 	case refs[tag+"^{}"] != "":
 		t.kind, t.hash = Tag, refs[tag+"^{}"]
 	case refs[tag] != "":
 		t.kind, t.hash = Tag, refs[tag]
 	case refs[branch] != "":
 		t.kind, t.hash = Branch, refs[branch]
-	case shortHash.MatchString(hex):
-		t.kind, t.pin = Commit, hex
+	case shortHash.MatchString(hash):
+		t.kind, t.pin = Commit, hash
 	default:
 		return t, &PinError{Pin: pin}
 	}
@@ -327,7 +356,7 @@ func (cl *clone) use(ctx context.Context, t target, step func() error) error {
 		return err
 	}
 	if found {
-		if err = root.noLinks(filepath.Join(cl.rel, "tree")); err != nil {
+		if err = root.noLinksIn(cl.rel); err != nil {
 			return err
 		}
 		if err = cl.sound(); err == nil {
@@ -407,17 +436,58 @@ func broken(ctx context.Context, err error) bool {
 // setURL points the clone at the URL this reference gave: the same repo may have
 // been cloned over another protocol.
 func (cl *clone) setURL(ctx context.Context) error {
-	out, err := cl.local(ctx, "config", "--get", "remote.origin.url")
-	if err != nil || strings.TrimSuffix(out, "\n") == cl.url {
+	url, err := cl.remoteURL(ctx, cl.gitDir)
+	if err != nil || url == cl.url {
 		return err
 	}
-	_, err = cl.local(ctx, "config", "remote.origin.url", cl.url)
+	_, err = cl.local(ctx, "config", "remote."+cl.remote+".url", cl.url)
 	return err
+}
+
+// remoteURL is the one URL git has for the remote of the clone at gitDir. "" asks
+// before there is a clone, when git should have nothing. A setting for the remote
+// from anywhere but the clone is an ErrRemoteConfig error, and a clone whose own
+// settings aren't the ones git clone writes is errDamaged. url.<base>.insteadOf
+// isn't looked at: the user means that one.
+func (cl *clone) remoteURL(ctx context.Context, gitDir string) (string, error) {
+	args := []string{"config", "--show-scope", "-z", "--get-regexp", `^remote\.` + cl.remote + `\.`}
+	if gitDir != "" {
+		args = append([]string{"--git-dir=" + gitDir}, args...)
+	}
+	out, err := cl.git.RunOffline(ctx, cl.cache, cl.secret, withPins(args)...)
+	if ge, ok := errors.AsType[*gitx.Error](err); ok && ge.Code == 1 {
+		out, err = "", nil // nothing set
+	}
+	if err != nil {
+		return "", err
+	}
+	var urls []string
+	fields := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00") // scope, key\nvalue, …
+	for i := 0; i+1 < len(fields); i += 2 {
+		key, value, _ := strings.Cut(fields[i+1], "\n")
+		if fields[i] != "local" || gitDir == "" {
+			return "", fmt.Errorf("%s %w", key, ErrRemoteConfig)
+		}
+		switch strings.TrimPrefix(key, "remote."+cl.remote+".") {
+		case "url":
+			urls = append(urls, value)
+		case "fetch", "tagopt", "promisor", "partialclonefilter":
+		default:
+			return "", errDamaged
+		}
+	}
+	if gitDir != "" && len(urls) != 1 {
+		return "", errDamaged
+	}
+	return strings.Join(urls, ""), nil
 }
 
 // make clones the repo with nothing checked out. It works in a folder of its own
 // and moves the result into place, so an interrupted clone is never found.
 func (cl *clone) make(ctx context.Context, root *cacheRoot, t target) (err error) {
+	if _, err := cl.remoteURL(ctx, ""); err != nil {
+		return err
+	}
 	root.sweep()
 	tmp, err := root.temp()
 	if err != nil {
@@ -426,7 +496,7 @@ func (cl *clone) make(ctx context.Context, root *cacheRoot, t target) (err error
 	defer func() { _ = root.remove(tmp) }()
 	args := []string{
 		"clone", "--quiet", "--depth", "1", "--filter=blob:none", "--sparse", "--no-checkout",
-		"--no-tags", "--template=", "--origin", "origin", "--no-reject-shallow",
+		"--no-tags", "--template=", "--origin", cl.remote, "--no-reject-shallow",
 	}
 	if t.kind == Branch || t.kind == Tag {
 		args = append(args, "--branch="+t.pin)
@@ -435,7 +505,12 @@ func (cl *clone) make(ctx context.Context, root *cacheRoot, t target) (err error
 	if _, err := cl.git.RunWith(ctx, cl.cache, "", cl.secret, withPins(args)...); err != nil {
 		return err
 	}
-	return root.place(filepath.Join(tmp, "repo", ".git"), cl.rel)
+	// A config can apply to this one folder only (includeIf), so ask again.
+	made := filepath.Join(tmp, "repo", ".git")
+	if _, err := cl.remoteURL(ctx, filepath.Join(cl.cache, made)); err != nil {
+		return err
+	}
+	return root.place(made, cl.rel)
 }
 
 // kept is the ref that marks a commit as fetched with its trees. Asking for the
@@ -493,7 +568,7 @@ func (cl *clone) held(ctx context.Context, t target) (string, error) {
 // fetch brings one commit and its trees.
 func (cl *clone) fetch(ctx context.Context, hash string, extra ...string) error {
 	args := append([]string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--depth", "1", "--filter=blob:none"}, extra...)
-	_, err := cl.run(ctx, append(args, "origin", "+"+hash+":"+kept(hash))...)
+	_, err := cl.run(ctx, append(args, cl.remote, "+"+hash+":"+kept(hash))...)
 	return err
 }
 
@@ -502,7 +577,7 @@ func (cl *clone) fetch(ctx context.Context, hash string, extra ...string) error 
 // the commits only, by the hashes of the tips: branch names can clash on a
 // case-insensitive disk.
 func (cl *clone) search(ctx context.Context, t target) (string, error) {
-	out, err := cl.run(ctx, "ls-remote", "--heads", "--tags", "--refs", "origin")
+	out, err := cl.run(ctx, "ls-remote", "--heads", "--tags", "--refs", cl.remote)
 	if err != nil {
 		return "", err
 	}
@@ -516,7 +591,7 @@ func (cl *clone) search(ctx context.Context, t target) (string, error) {
 	}
 	const all = "2147483647" // git's own "infinite" depth
 	if _, err := cl.runInput(ctx, tips.String(), "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
-		"--depth", all, "--filter=tree:0", "--stdin", "origin"); err != nil {
+		"--depth", all, "--filter=tree:0", "--stdin", cl.remote); err != nil {
 		return "", err
 	}
 	name := t.pin
