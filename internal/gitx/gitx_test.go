@@ -1149,3 +1149,78 @@ func TestSSHFailures(t *testing.T) {
 		})
 	}
 }
+
+// RunWith's settings win over the user's config, add to what the environment
+// already sets, and stay out of the log and the arguments.
+func TestRunWith(t *testing.T) {
+	home := isolate(t)
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "skl.env")
+	t.Setenv("GIT_CONFIG_VALUE_0", "kept")
+	var log bytes.Buffer
+	g := New(slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	// What git sets for a program it runs under git -c.
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'user.name'='Alias' 'skl.alias'='kept'")
+	settings := []Setting{{"user.name", "Other"}, {"skl.odd", `a'b = "c"!`}, {"url.https://you:s3cret@example.com/.insteadOf", "x:"}}
+	out, err := g.RunWith(t.Context(), home, "", settings, "config", "--get-regexp", "^(skl.*|url.*)$")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"skl.env kept\n", "skl.alias kept\n", "skl.odd a'b = \"c\"!\n", "url.https://you:s3cret@example.com/.insteadof x:\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in %q", want, out)
+		}
+	}
+	if out, err := g.RunWith(t.Context(), home, "", settings, "config", "user.name"); err != nil || out != "Other\n" {
+		t.Errorf("user.name = %q, %v", out, err)
+	}
+	if strings.Contains(log.String(), "s3cret") {
+		t.Errorf("the log holds a setting: %s", log.String())
+	}
+	if out, err := g.RunWith(t.Context(), home, "a\n", nil, "stripspace"); err != nil || out != "a\n" {
+		t.Errorf("RunWith(stripspace) = %q, %v", out, err)
+	}
+	if out, err := g.Run(t.Context(), home, "config", "user.name"); err != nil || out != "Alias\n" {
+		t.Errorf("the next call: %q, %v", out, err)
+	}
+}
+
+// RunOffline never contacts the remote of a partial clone, even if the user's
+// environment allows every protocol, and has the timeout.
+func TestRunOffline(t *testing.T) {
+	home := isolate(t)
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	g := New(nil)
+	src := newRepo(t, g)
+	if err := os.WriteFile(filepath.Join(src, "a"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	clone := filepath.Join(home, "clone")
+	for _, args := range [][]string{
+		{"add", "a"},
+		{"commit", "--quiet", "-m", "x"},
+		{"config", "uploadpack.allowFilter", "true"},
+		{"clone", "--quiet", "--no-checkout", "--filter=blob:none", "file://" + src, clone},
+	} {
+		if _, err := g.Run(t.Context(), src, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const blob = "78981922613b2afb6025042ff6bd878ac1994e85"
+	_, err := g.RunOffline(t.Context(), clone, nil, "cat-file", "-e", blob)
+	if err == nil || errors.Is(err, ErrUnreachable) {
+		t.Errorf("a missing file: %v, want an error that isn't ErrUnreachable", err)
+	}
+	if _, err := g.RunOffline(t.Context(), clone, nil, "rev-parse", "HEAD^{tree}"); err != nil {
+		t.Errorf("what's here: %v", err)
+	}
+	if _, err := g.Run(t.Context(), clone, "cat-file", "-e", blob); err != nil {
+		t.Errorf("Run fetches it: %v", err)
+	}
+	g.Timeout = 50 * time.Millisecond
+	start := time.Now()
+	_, err = g.RunOffline(t.Context(), clone, nil, "-c", "alias.wait=!sleep 20", "wait")
+	if err == nil || errors.Is(err, ErrUnreachable) || time.Since(start) > 5*time.Second {
+		t.Errorf("a slow one: %v after %s, want a timeout", err, time.Since(start))
+	}
+}
