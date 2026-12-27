@@ -120,19 +120,38 @@ func isTerm(word string) bool { return terms[word] }
 // sameWords are spellings that differ between copies of the same license.
 var sameWords = strings.NewReplacer("non-infringement", "noninfringement", "https:", "http:")
 
-// bullet is a list number such as "1.", "(b)" or "iv)": copies number, reletter
-// and drop them.
-var bullet = regexp.MustCompile(`(^|\s)\(?([0-9]{1,2}|[a-z]|[ivx]+)[.)](\s|$)`)
-
 // words returns the words of a text in lower case, without punctuation, layout,
 // list numbers and the sign ©.
 func words(text string) []string {
-	text = sameWords.Replace(strings.ToLower(text))
-	// Twice, since two bullets in a row share the space between them.
-	text = bullet.ReplaceAllString(bullet.ReplaceAllString(text, " "), " ")
-	return strings.FieldsFunc(text, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
-	})
+	var out []string
+	for field := range strings.FieldsSeq(sameWords.Replace(strings.ToLower(text))) {
+		if isListNumber(field) {
+			continue
+		}
+		out = append(out, strings.FieldsFunc(field, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
+		})...)
+	}
+	return out
+}
+
+// isListNumber matches "1.", "(b)", "iv)" and the like: copies number, reletter
+// and drop them.
+func isListNumber(field string) bool {
+	n := strings.TrimPrefix(field, "(")
+	if !strings.HasSuffix(n, ".") && !strings.HasSuffix(n, ")") {
+		return false
+	}
+	n = n[:len(n)-1]
+	switch {
+	case n == "":
+		return false
+	case strings.Trim(n, "0123456789") == "":
+		return len(n) <= 2
+	case strings.Trim(n, "ivx") == "":
+		return true
+	}
+	return len(n) == 1 && n[0] >= 'a' && n[0] <= 'z'
 }
 
 type reference struct {

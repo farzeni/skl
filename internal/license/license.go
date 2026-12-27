@@ -194,7 +194,7 @@ func Classify(id, vault string) Class {
 	if !ok {
 		return Unrecognized
 	}
-	isPermissive := func(e expr) bool { return e.op == "" && slices.Contains(permissive, e.id) }
+	isPermissive := func(e expr) bool { return slices.Contains(permissive, e.id) }
 	// A vault under a choice or a combination matches only as a whole.
 	isOwn := func(expr) bool { return false }
 	if v, ok := parse(vault); ok {

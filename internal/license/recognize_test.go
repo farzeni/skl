@@ -27,6 +27,7 @@ func TestRecognizeReferences(t *testing.T) {
 	}
 	for _, r := range refs {
 		t.Run(r.id, func(t *testing.T) {
+			t.Parallel()
 			if _, ok := lists().licenses[strings.ToLower(r.id)]; !ok {
 				t.Error("not an SPDX id")
 			}
@@ -70,6 +71,7 @@ func TestRecognize(t *testing.T) {
 		{"two licenses", "MIT License\n\n" + mit + "\n---\n\n" + bsd2, Unknown},
 		{"a condition where a name goes", strings.ReplaceAll(mit, "SHALL Some One, Inc. BE", "SHALL commercial use BE"), Unknown},
 		{"a long text where a name goes", strings.ReplaceAll(mit, "Some One", strings.Repeat("one ", 20)), Unknown},
+		{"a long notice", "Copyright 2026 " + strings.Repeat("one ", 30) + "\n\n" + mit, Unknown},
 		{"only a title", "MIT License\n\nCopyright 2026 One\n", Unknown},
 		{"only a name", "MIT\n", Unknown},
 		{"a link", "https://opensource.org/licenses/MIT\n", Unknown},
