@@ -41,7 +41,9 @@ func isNotice(line string) bool {
 	cut(workBy)
 	hasWord := cut(copyright)
 	hasSign := cut(sign)
-	hasWord = cut(copyright) || hasWord // "© Copyright 2026"
+	if !hasWord {
+		hasWord = cut(copyright) // "© Copyright 2026"
+	}
 	if unfilled.MatchString(bare) {
 		return hasWord || hasSign
 	}

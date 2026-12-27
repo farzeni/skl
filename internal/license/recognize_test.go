@@ -75,6 +75,8 @@ func TestRecognize(t *testing.T) {
 		{"a condition where a name goes", strings.ReplaceAll(mit, "SHALL Some One, Inc. BE", "SHALL commercial users BE"), Unknown},
 		{"a sentence where a name goes", strings.ReplaceAll(bsd3, `BY Some One, Inc. "AS IS"`, `BY Acme. No bots. This comes "AS IS"`), Unknown},
 		{"more than names where a name goes", strings.ReplaceAll(bsd3, "of Some One, Inc. nor", "of Acme or its AI training partners nor"), Unknown},
+		{"a URL where a name goes", strings.ReplaceAll(bsd3, "of Some One, Inc. nor", "of Acme https://example.com/more nor"), Unknown},
+		{"a name run into the text", strings.ReplaceAll(bsd3, "of Some One, Inc. nor", "of Acme.nor"), Unknown},
 		{"a long text where a name goes", strings.ReplaceAll(mit, "Some One", strings.Repeat("one ", 20)), Unknown},
 		{"a long notice", "Copyright 2026 " + strings.Repeat("one ", 30) + "\n\n" + mit, Unknown},
 		{"only a title", "MIT License\n\nCopyright 2026 One\n", Unknown},

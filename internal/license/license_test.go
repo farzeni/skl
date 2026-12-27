@@ -25,7 +25,7 @@ func text(t *testing.T, id string) string {
 
 func body(t *testing.T, id string) string {
 	t.Helper()
-	return strings.NewReplacer("%name", "Some One, Inc.", "%notice", "Copyright 2026 Some One, Inc.", "%[", "", "%]", "").
+	return strings.NewReplacer("%[ %notice %]", "", "%name", "Some One, Inc.", "%notice", "Copyright 2026 Some One, Inc.", "%[", "", "%]", "").
 		Replace(openings[id].mark(id, published(t, id)))
 }
 
