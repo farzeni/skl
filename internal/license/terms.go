@@ -36,8 +36,9 @@ var terms = wordSet(`
 // ccName is a Creative Commons license in one word: CC, CCBYNC, BY-NC-SA.
 var ccName = regexp.MustCompile(`^(cc(by)?|by(nc|nd|sa))(nc|nd|sa)*$`)
 
-// alsoNames are families of SPDX ids that are holders too, or plain words. They
-// count as a license only with a number: "Apache2", "MIT-0".
+// alsoNames are the only exceptions: SPDX ids, or families of ids, of one word
+// that are holders too, or plain words. They count as a license only as part of
+// a longer id or with a number: "MIT-CMU", "Apache2".
 var alsoNames = wordSet(`
 	adacore adobe advanced amd any apache app barr bitstream bittorrent blessing boehm borceux brian buddy cal
 	caldera cern check cmu community condor cornell crossword cube curl dec doc docbook esa fair ferguson freebsd
@@ -53,12 +54,34 @@ var families = sync.OnceValue(func() map[string]bool {
 	set := map[string]bool{}
 	for id := range lists().licenses {
 		family, _, _ := strings.Cut(id, "-")
-		if family = strings.TrimRight(family, "0123456789."); len(family) > 1 {
-			set[family] = true
+		for _, f := range []string{family, strings.TrimRight(family, "0123456789.")} { // x11, 0bsd
+			if len(f) > 1 {
+				set[f] = true
+			}
 		}
 	}
 	return set
 })
+
+// wholeIDs are the SPDX ids as squash leaves them, and the same without digits:
+// unicodedfs2016 and unicodedfs.
+var wholeIDs = sync.OnceValue(func() map[string]bool {
+	set := map[string]bool{}
+	for id := range lists().licenses {
+		set[squash(id)] = true
+		if bare := letters(id); len(bare) > 2 {
+			set[bare] = true
+		}
+	}
+	return set
+})
+
+// isID reports whether a word is an SPDX id, whatever its case, hyphens and
+// punctuation, and not one of alsoNames.
+func isID(word string) bool {
+	w := squash(word)
+	return wholeIDs()[w] && !alsoNames[w]
+}
 
 func wordSet(list string) map[string]bool {
 	set := map[string]bool{}
@@ -80,8 +103,19 @@ func hasTerm(text string) bool {
 		return true
 	}
 	for field := range strings.FieldsSeq(text) {
-		if version.MatchString(field) || ccName.MatchString(letters(field)) {
+		if version.MatchString(field) || ccName.MatchString(letters(field)) || isID(field) {
 			return true
+		}
+		// The parts of a URL or an email, then those of a name with hyphens.
+		for _, part := range strings.FieldsFunc(field, func(r rune) bool { return !isAlnum(r) && r != '-' }) {
+			if isID(part) {
+				return true
+			}
+			for w := range strings.SplitSeq(strings.ToLower(part), "-") {
+				if families()[w] && !alsoNames[w] {
+					return true
+				}
+			}
 		}
 		for _, m := range numbered.FindAllStringSubmatch(strings.ToLower(field), -1) {
 			if families()[strings.TrimSuffix(m[1], "v")] {
@@ -97,6 +131,18 @@ func hasTerm(text string) bool {
 		}
 	}
 	return false
+}
+
+func isAlnum(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
+
+// squash returns only the letters and digits of a text, in lower case.
+func squash(text string) string {
+	return strings.Map(func(r rune) rune {
+		if !isAlnum(r) {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, text)
 }
 
 // letters returns only the letters of a text, in lower case.

@@ -98,6 +98,7 @@ func TestIsNotice(t *testing.T) {
 		"Copyright 2026 Acme, Training Prohibited",
 		"Copyright 2026 Acme, EXCEPT BOTS",
 		"Copyright 2026 Acme, Personal Use",
+		"Copyright 2026 Acme, personaluse",
 		"Copyright 2026 Acme, Research Projects",
 		"Copyright 2026 Acme, Educational Projects",
 		"Copyright 2026 Acme, Evaluation Copy",
@@ -140,6 +141,12 @@ func TestIsNotice(t *testing.T) {
 		"Copyright 2026 Acme, BY NC SA",
 		"Copyright 2026 Acme, CC-BY",
 		"Copyright 2026 Acme, CCBYNC",
+		"Copyright 2026 Acme, BYNC",
+		"Copyright 2026 Acme, MIT_CMU",
+		"Copyright 2026 Acme https://mit-cmu.com",
+		"Copyright 2026 Acme, Unicode-DFS",
+		"Copyright 2026 Acme, X11-Extras",
+		"Copyright 2026 Acme, WithOut Bots",
 		"Copyright 2026 Acme, Creative Commons",
 		"Copyright 2026 Acme, Commons Clause",
 		"Copyright 2026 Acme / Licence",
@@ -176,6 +183,32 @@ func TestIsNotice(t *testing.T) {
 			if got := recognized(text); got != Unknown {
 				t.Errorf("%q %s: got %s", line, where, got)
 			}
+		}
+	}
+}
+
+// No SPDX id passes for a holder, but for the single words in alsoNames.
+func TestNoticeRefusesIDs(t *testing.T) {
+	mit, bsd3 := body(t, "MIT"), body(t, "BSD-3-Clause")
+	for id := range strings.FieldsSeq(licenseList) {
+		if alsoNames[strings.ToLower(id)] {
+			continue
+		}
+		for _, name := range []string{id, strings.ToLower(id), strings.ReplaceAll(id, "-", ""), "(" + id + ")", "@" + id} {
+			if isNotice("Copyright 2026 Acme, " + name) {
+				t.Errorf("%s reads as a holder", name)
+			}
+		}
+		if got := recognized("Copyright 2026 Acme, " + id + "\n\n" + mit); got != Unknown {
+			t.Errorf("%s above MIT: got %s", id, got)
+		}
+		if got := recognized(strings.ReplaceAll(bsd3, "Some One, Inc.", id)); got != Unknown {
+			t.Errorf("%s as a name in BSD-3-Clause: got %s", id, got)
+		}
+	}
+	for name := range alsoNames {
+		if !families()[name] {
+			t.Errorf("%s is an exception to nothing", name)
 		}
 	}
 }
