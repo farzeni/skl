@@ -1,6 +1,7 @@
 package source
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -80,10 +81,10 @@ func TestSilentRemote(t *testing.T) {
 	w.push()
 	w.folder("", "skills/pdf")
 	k := w.fetch("")
-	for _, p := range w.packs() {
-		if err := os.Remove(p); err != nil {
-			t.Fatal(err)
-		}
+	// With their indexes, so only git can tell that the objects are gone.
+	packs := filepath.Dir(w.packs()[0])
+	if err := errors.Join(os.RemoveAll(packs), os.Mkdir(packs, 0o755)); err != nil {
+		t.Fatal(err)
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0") // accepts, and never answers
 	if err != nil {
@@ -94,7 +95,9 @@ func TestSilentRemote(t *testing.T) {
 	k.clone.git = gitx.New(nil)
 	k.clone.git.Timeout = time.Second
 	start := time.Now()
-	if _, err := k.Find(t.Context(), "pdf"); !errors.Is(err, gitx.ErrUnreachable) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := k.Find(ctx, "pdf"); !errors.Is(err, gitx.ErrUnreachable) {
 		t.Errorf("Find = %v, want ErrUnreachable", err)
 	}
 	if d := time.Since(start); d > 5*time.Second {
@@ -122,7 +125,7 @@ func TestTamperedClone(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.folder("", "pdf")
-	if entries, err := os.ReadDir(mine); err != nil || len(entries) != 1 {
+	if entries, err := os.ReadDir(mine); err != nil || len(entries) != 1 || entries[0].Name() != "notes" {
 		t.Errorf("a folder outside the cache holds %v, %v", entries, err)
 	}
 
