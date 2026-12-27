@@ -16,7 +16,7 @@ import (
 // A conflict, from sync's merge or from a save-back, follows docs/guide/sync.md
 // "When both machines changed the same file": skl shows what each side did and
 // asks; by hand leaves the merge for skl sync --continue, abort undoes it, and
-// without a terminal it's undone too (docs/reference/commands.md "Questions").
+// with --yes or without a terminal it's undone too (docs/reference/commands.md "Questions").
 // The engine's "with Claude" answer comes first once the engine exists (v0.3).
 
 // SyncMode is what skl sync is asked to do.
@@ -57,6 +57,9 @@ func (a *App) resolve(ctx context.Context, v *vault.Vault, ce *vault.ConflictErr
 	case errors.Is(err, ui.ErrNoTerminal):
 		undo()
 		return errs.Hint(fmt.Errorf("%w needs you", ce), "skl sync, in a terminal")
+	case errors.Is(err, ui.ErrNotByYes):
+		undo()
+		return errs.Hint(fmt.Errorf("%w needs you", ce), "skl sync")
 	case err != nil: // Ctrl-C takes the last answer, abort
 		undo()
 		return err

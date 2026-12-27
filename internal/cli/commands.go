@@ -148,10 +148,11 @@ func (c *cli) commands() []*Command {
 			Help: "Save your changes and commit hand edits in the vault, merge what your other\n" +
 				"machines pushed (never a rebase), push, then reload what's loaded.\n" +
 				"On a conflict, resolve it by hand in the vault, then skl sync --continue,\n" +
-				"or undo the merge with skl sync --abort.",
+				"or undo the merge with skl sync --abort. --yes doesn't answer a conflict:\n" +
+				"sync undoes the merge and stops.",
 			Example: "skl sync",
 			Flags: []Flag{
-				dryRun,
+				dryRun, yes,
 				{Name: "continue", Usage: "Finish a merge you resolved by hand"},
 				{Name: "abort", Usage: "Undo a merge that stopped at a conflict"},
 			},
