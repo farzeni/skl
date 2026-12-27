@@ -25,3 +25,7 @@ checksum:
 
 changelog:
   use: github
+
+release:
+  # A tag with a suffix, such as v0.1.0-rc.1, is a pre-release.
+  prerelease: auto

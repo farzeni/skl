@@ -45,6 +45,29 @@ cmp stdout remote-1.txt
 exec git -C $HOME/.skl/vault rev-parse HEAD
 cp stdout here-head.txt
 
+# commands.md "Questions": "--yes doesn't answer them. … With --yes or without a
+# terminal, skl sync undoes the merge, keeps your local commits, and stops with
+# exit code 1: ✗ conflict in sets/backend.toml needs you · skl sync, in a terminal".
+exitcode 1 skl sync --yes
+cmp stderr yes-no-terminal.txt
+! exists $HOME/.skl/vault/.git/MERGE_HEAD
+exec git -C $HOME/.skl/vault status
+! stdout 'merg'
+stdout 'nothing to commit, working tree clean'
+exec sh -c 'test "$(git -C $HOME/.skl/vault rev-parse HEAD)" = "$(cat here-head.txt)"'
+# "When --yes was the reason, in a terminal, the hint is · skl sync."
+exitcode 1 ptyrun enter skl sync --yes
+cmp stderr yes-terminal.txt
+! exists $HOME/.skl/vault/.git/MERGE_HEAD
+exec git -C $HOME/.skl/vault status
+! stdout 'merg'
+stdout 'nothing to commit, working tree clean'
+exec sh -c 'test "$(git -C $HOME/.skl/vault rev-parse HEAD)" = "$(cat here-head.txt)"'
+exec git ls-remote $REMOTES/github.com/you/skills.git refs/heads/main
+cmp stdout remote-1.txt
+exists $HOME/.claude/skills/changelog
+! exists $HOME/.claude/skills/style
+
 # sync.md: "? Resolve   › with Claude   by hand   abort"; "with Claude" shows only
 # when the engine exists, so until v0.3 the answers are by hand and abort.
 # commands.md: "Ctrl-C at a question takes its last answer (… abort)", and exits 130.
@@ -165,6 +188,17 @@ exec git -C $HOME/.skl/vault status --porcelain
 ! stdout .
 cmp $HOME/.claude/skills/pr-review/SKILL.md pr-review-loaded.md
 
+# --yes doesn't answer it either, whichever command saves first.
+exitcode 1 ptyrun enter skl sync --yes
+cmp stderr save-yes-terminal.txt
+exitcode 1 ptyrun enter skl save other --yes
+stderr '^✗ conflict in review/pr-review/SKILL.md needs you · skl sync$'
+! exists $HOME/.skl/vault/.git/MERGE_HEAD
+! exists $HOME/.skl/vault/sets/other.toml
+exec git -C $HOME/.skl/vault status --porcelain
+! stdout .
+cmp $HOME/.claude/skills/pr-review/SKILL.md pr-review-loaded.md
+
 # With a terminal: by hand.
 exitcode 1 ptyrun enter skl sync
 stderr '! conflict   review/pr-review/SKILL.md\n  loaded  changed\n  vault   changed\n'
@@ -193,6 +227,39 @@ exec skl status
 exec skl sync
 cmp stderr up-to-date.txt
 
+# commands.md "Flags": "--yes | every command that asks". Without a conflict there's
+# nothing to ask: sync --yes is a plain sync.
+exec skl sync --yes
+cmp stderr up-to-date.txt
+env HOME=$WORK/laptop
+exec skl sync --yes
+cmp stderr yes-pulled.txt
+cmp $HOME/.claude/skills/pr-review/SKILL.md pr-review-merged.md
+
+# After a conflict stopped by --yes nothing is left open: the next command runs. In
+# a terminal first, then without one.
+cp backend-laptop-2.toml $HOME/.skl/vault/sets/backend.toml
+exec skl sync --yes
+env HOME=$WORK/home
+cp backend-here-2.toml $HOME/.skl/vault/sets/backend.toml
+exitcode 1 ptyrun enter skl sync --yes
+stderr ' needs you · skl sync\n$'
+exec skl use review
+exists $HOME/.claude/skills/pr-review
+! exists $HOME/.claude/skills/style
+exitcode 1 skl sync --yes
+stderr ' needs you · skl sync, in a terminal\n$'
+exec skl use writing
+exists $HOME/.claude/skills/style
+
+-- backend-here-2.toml --
+select = [
+  "writing/style",
+]
+-- backend-laptop-2.toml --
+select = [
+  "data/sql-explain",
+]
 -- backend-here.toml --
 select = [
   "review/pr-review",
@@ -266,6 +333,18 @@ Style.
   other machine  add data/sql-explain
                  use writing/style
 ✗ conflict in sets/backend.toml needs you · skl sync, in a terminal
+-- yes-no-terminal.txt --
+! conflict   sets/backend.toml
+  this machine   drop writing/changelog
+  other machine  add data/sql-explain
+                 use writing/style
+✗ conflict in sets/backend.toml needs you · skl sync, in a terminal
+-- yes-terminal.txt --
+! conflict   sets/backend.toml
+  this machine   drop writing/changelog
+  other machine  add data/sql-explain
+                 use writing/style
+✗ conflict in sets/backend.toml needs you · skl sync
 -- in-progress.txt --
 ✗ a sync is in progress · skl sync --continue
 -- in-progress-sync.txt --
@@ -301,6 +380,11 @@ vault        1 change not pushed · skl sync
   loaded  changed
   vault   changed
 ✗ conflict in review/pr-review/SKILL.md needs you · skl sync, in a terminal
+-- save-yes-terminal.txt --
+! conflict   review/pr-review/SKILL.md
+  loaded  changed
+  vault   changed
+✗ conflict in review/pr-review/SKILL.md needs you · skl sync
 -- save-continued.txt --
 ◇ saved      pr-review → review/pr-review
              SKILL.md
@@ -310,3 +394,7 @@ vault        1 change not pushed · skl sync
 ✓ generation 6 · skl rollback to undo
 -- up-to-date.txt --
 ✓ nothing to change
+-- yes-pulled.txt --
+◇ pulled     3 commits
+  ~ review/pr-review   updated
+✓ generation 6 · skl rollback to undo

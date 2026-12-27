@@ -101,6 +101,38 @@ cmp stdout before.txt
 ! exists $HOME/.skl/vault/you/fresh
 ! exists $HOME/.claude/skills/fresh/.skl-copy.toml
 
+# "So does a folder without SKILL.md that holds skills, since skl imports only
+# top-level skill folders: ✗ tools isn't a skill: no SKILL.md, and it holds 13
+# skills · move the ones you want into ~/.claude/skills, then skl import <name>".
+# Here some are two levels in and one is a link. A hidden folder's don't count, nor
+# does a SKILL.md inside a skill.
+mkdir $HOME/.claude/skills/tools/pack/pdf/examples $HOME/.claude/skills/tools/pack/csv $HOME/.claude/skills/tools/.git/x
+cp fresh.md $HOME/.claude/skills/tools/pack/pdf/SKILL.md
+cp fresh.md $HOME/.claude/skills/tools/pack/pdf/examples/SKILL.md
+cp fresh.md $HOME/.claude/skills/tools/pack/csv/SKILL.md
+cp fresh.md $HOME/.claude/skills/tools/.git/x/SKILL.md
+mkdir $HOME/elsewhere
+cp fresh.md $HOME/elsewhere/SKILL.md
+symlink $HOME/.claude/skills/tools/linked -> $HOME/elsewhere
+exitcode 1 skl import tools
+cmp stderr holds-skills.txt
+exitcode 1 skl import tools --dry-run
+cmp stderr holds-skills.txt
+exitcode 1 skl import fresh tools
+cmp stderr holds-skills.txt
+exec git -C $HOME/.skl/vault rev-parse HEAD
+cmp stdout before.txt
+! exists $HOME/.skl/vault/you/fresh
+! exists $HOME/.claude/skills/tools/.skl-copy.toml
+rm $HOME/.claude/skills/tools/pack/csv $HOME/.claude/skills/tools/linked
+exitcode 1 skl import tools
+stderr '^✗ tools isn''t a skill: no SKILL.md, and it holds 1 skill$'
+# Moving one out, as the hint says, makes it importable.
+exec mv $HOME/.claude/skills/tools/pack/pdf $HOME/.claude/skills/pdf-tools
+exec skl import pdf-tools --dry-run
+stdout '^→ import pdf-tools → you/$'
+rm $HOME/.claude/skills/pdf-tools $HOME/.claude/skills/tools
+
 # Two of them with the same name would clash in the group: the import stops before
 # anything is copied, and renaming one is the way out.
 mkdir $HOME/.claude/skills/dup-a $HOME/.claude/skills/dup-b
@@ -235,6 +267,9 @@ name: sql-explain
   · rename it in ~/.claude/skills, then skl import it
 -- missing.txt --
 ✗ nope isn't in ~/.claude/skills · skl status
+-- holds-skills.txt --
+✗ tools isn't a skill: no SKILL.md, and it holds 3 skills
+  · move the ones you want into ~/.claude/skills, then skl import <name>
 -- import-link.txt --
 ◇ replaced   link ~/.claude/skills/pdf with a copy
 ◇ imported   pdf → you/
