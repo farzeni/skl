@@ -128,8 +128,9 @@ func isLicenseName(name string) bool {
 	return strings.HasPrefix(name, "LICENSE") || strings.HasPrefix(name, "COPYING")
 }
 
-// maxSize is far above any license's length. A longer file isn't read whole.
-const maxSize = 1 << 20
+// maxSize is well above the longest license skl knows, 35 KB. A longer file isn't
+// read whole.
+const maxSize = 128 << 10
 
 // read returns a license file's text, "" if it can't be one, and false for a
 // folder. A link that's broken or leaves the repo is a license file that skl

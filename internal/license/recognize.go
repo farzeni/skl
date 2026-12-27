@@ -1,12 +1,9 @@
 package license
 
 import (
-	"embed"
-	"path"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"unicode"
 )
 
@@ -15,37 +12,22 @@ import (
 // unknown one, so an added sentence, a changed word or a second license in the
 // file makes it unknown.
 
-// texts/<SPDX id>.txt are the references; texts/README.md says where they come
-// from and what their marks mean.
-//
-//go:embed texts/*.txt
-var texts embed.FS
-
-// titles are the headings a file may have above a license whose reference
-// starts below them. Any other heading makes the text unknown.
-var titles = map[string][]string{
-	"MIT":          {"MIT License", "The MIT License", "MIT License (MIT)", "The MIT License (MIT)", "MIT License (Expat)"},
-	"MIT-0":        {"MIT No Attribution", "MIT No Attribution License", "MIT-0", "MIT No Attribution License (MIT-0)"},
-	"0BSD":         {"BSD Zero Clause License", "Zero-Clause BSD", "0BSD", "BSD Zero Clause License (0BSD)"},
-	"BSD-2-Clause": {"BSD 2-Clause License", "The BSD 2-Clause License", `BSD 2-Clause "Simplified" License`, "Simplified BSD License", "BSD License"},
-	"BSD-3-Clause": {
-		"BSD 3-Clause License", "The BSD 3-Clause License", `BSD 3-Clause "New" or "Revised" License`,
-		"New BSD License", "Revised BSD License", "BSD License",
-	},
-	"ISC":       {"ISC License", "The ISC License", "ISC License (ISC)"},
-	"Zlib":      {"zlib License", "The zlib License", "zlib/libpng license"},
-	"BSL-1.0":   {"Boost Software License - Version 1.0 - August 17th, 2003", "Boost Software License 1.0 (BSL-1.0)"},
-	"Unlicense": {"The Unlicense", "Unlicense"},
-}
+// struck is Markdown for words taken back.
+var struck = regexp.MustCompile(`~~[^\s~]`)
 
 // recognize returns the license a file's text is, or false if it isn't clearly
 // one that skl knows.
 func recognize(text string) (expr, bool) {
 	lines := strings.Split(text, "\n")
-	rests := map[string][]string{} // most references cut the same head
+	if struck.MatchString(text) || slices.ContainsFunc(lines, func(l string) bool {
+		return strings.Contains(l, "<!--") && !tagLine.MatchString(l)
+	}) {
+		return expr{}, false // words that a reader of the page doesn't see as valid, or at all
+	}
+	rests := map[string][]word{} // most references cut the same head
 	for _, r := range references() {
 		h := cutHead(lines, r.titles)
-		if rests[h.rest] == nil {
+		if _, ok := rests[h.rest]; !ok {
 			rests[h.rest] = words(h.rest)
 		}
 		if !match(r.body, rests[h.rest]) {
@@ -82,9 +64,9 @@ func cutHead(lines []string, titles [][]string) head {
 			h.tag = strings.TrimSpace(m[1])
 			continue
 		}
-		w := words(line)
+		w := plain(words(line))
 		isTitle := slices.ContainsFunc(titles, func(t []string) bool { return slices.Equal(t, w) })
-		if len(w) > 0 && !isTitle && !isNotice(line, w) {
+		if len(w) > 0 && !isTitle && !isNotice(line) {
 			h.rest = strings.Join(lines[i:], "\n")
 			return h
 		}
@@ -92,45 +74,42 @@ func cutHead(lines []string, titles [][]string) head {
 	return h
 }
 
-var noticeStart = regexp.MustCompile(`(?i)^[^\pL\pN©(]*((some )?(portions |modifications |original work |modified work )?copyright\b|©|\(c\)|all rights reserved\b)`)
-
-// isNotice reports whether a line is a copyright notice and nothing more.
-func isNotice(line string, w []string) bool {
-	return noticeStart.MatchString(line) && len(w) <= 25 && !slices.ContainsFunc(w, isTerm)
-}
-
-// terms are words that a name or a notice doesn't hold but a condition would.
-// An unlucky name only makes a text unknown.
-var terms = func() map[string]bool {
-	set := map[string]bool{}
-	for w := range strings.FieldsSeq(`
-		agree agreement allowed ask cannot commercial condition conditions confidential consent contact
-		derivative derivatives distribute distributed distribution educational evaluation except fee for
-		forbidden free grant granted if internal is license licensed licenses may modify must no non noncommercial nonprofit not only paid pay permission permitted personal private
-		prohibited proprietary provided purpose purposes redistribute redistribution require required
-		research restricted restrictions sell shall should subject terms to under unless use used without
-		written`) {
-		set[w] = true
-	}
-	return set
-}()
-
-func isTerm(word string) bool { return terms[word] }
-
 // sameWords are spellings that differ between copies of the same license.
 var sameWords = strings.NewReplacer("non-infringement", "noninfringement", "https:", "http:")
 
-// words returns the words of a text in lower case, without punctuation, layout,
-// list numbers and the sign ©.
-func words(text string) []string {
-	var out []string
-	for field := range strings.FieldsSeq(sameWords.Replace(strings.ToLower(text))) {
-		if isListNumber(field) {
+// word is a word of a text, in lower case.
+type word struct {
+	text string
+	// raw is the text as written since the last word, if a space separates the
+	// two. It's "" inside a run such as "and/or" or a URL.
+	raw string
+}
+
+// words returns the words of a text, without punctuation, layout, list numbers
+// and the sign ©.
+func words(text string) []word {
+	var out []word
+	raw := ""
+	for field := range strings.FieldsSeq(text) {
+		raw += " " + field
+		lower := sameWords.Replace(strings.ToLower(field))
+		if isListNumber(lower) {
 			continue
 		}
-		out = append(out, strings.FieldsFunc(field, func(r rune) bool {
+		for _, w := range strings.FieldsFunc(lower, func(r rune) bool {
 			return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
-		})...)
+		}) {
+			out = append(out, word{w, raw})
+			raw = ""
+		}
+	}
+	return out
+}
+
+func plain(ws []word) []string {
+	out := make([]string, len(ws))
+	for i, w := range ws {
+		out[i] = w.text
 	}
 	return out
 }
@@ -154,12 +133,6 @@ func isListNumber(field string) bool {
 	return len(n) == 1 && n[0] >= 'a' && n[0] <= 'z'
 }
 
-type reference struct {
-	id     string
-	titles [][]string // in words
-	body   []token
-}
-
 // token is a piece of a reference: a word, or a mark.
 type token struct {
 	kind int
@@ -169,25 +142,33 @@ type token struct {
 
 const (
 	literal = iota
-	name    // %name: one to maxName words, none of them a term
-	open    // %[ … %]: a part that may be missing
-	closing
+	name    // %name
+	notice  // %notice
+	open    // %[
+	closing // %]
 )
 
-const maxName = 15
+// maxOpen is how many words a name or a notice has at most.
+const maxOpen = 20
 
 // match reports whether w is the whole text that p describes.
-func match(p []token, w []string) bool {
+func match(p []token, w []word) bool {
 	for i, t := range p {
 		switch t.kind {
 		case literal:
-			if len(w) == 0 || w[0] != t.word {
+			if len(w) == 0 || w[0].text != t.word {
 				return false
 			}
 			w = w[1:]
-		case name:
-			for n := 1; n <= min(maxName, len(w)) && !isTerm(w[n-1]); n++ {
-				if match(p[i+1:], w[n:]) {
+		case name, notice:
+			raw := ""
+			for n := 1; n <= min(maxOpen, len(w)); n++ {
+				raw += w[n-1].raw
+				if n < len(w) && w[n].raw == "" {
+					continue // inside a run
+				}
+				ok := t.kind == name && isHolder(raw, false) || t.kind == notice && isNotice(raw)
+				if ok && match(p[i+1:], w[n:]) {
 					return true
 				}
 			}
@@ -201,7 +182,7 @@ func match(p []token, w []string) bool {
 	return len(w) == 0
 }
 
-var mark = regexp.MustCompile(`%(name|\[|\])`)
+var mark = regexp.MustCompile(`%(name|notice|\[|\])`)
 
 // tokens reads a reference.
 func tokens(text string) []token {
@@ -209,7 +190,7 @@ func tokens(text string) []token {
 	var opened []int
 	add := func(text string) {
 		for _, w := range words(text) {
-			out = append(out, token{kind: literal, word: w})
+			out = append(out, token{kind: literal, word: w.text})
 		}
 	}
 	for {
@@ -222,6 +203,8 @@ func tokens(text string) []token {
 		switch text[at[0]:at[1]] {
 		case "%name":
 			out = append(out, token{kind: name})
+		case "%notice":
+			out = append(out, token{kind: notice})
 		case "%[":
 			opened = append(opened, len(out))
 			out = append(out, token{kind: open})
@@ -234,24 +217,3 @@ func tokens(text string) []token {
 		text = text[at[1]:]
 	}
 }
-
-// references reads the embedded texts, once, when first needed.
-var references = sync.OnceValue(func() []reference {
-	files, err := texts.ReadDir("texts")
-	if err != nil {
-		panic(err) // embedded: it can't fail
-	}
-	var out []reference
-	for _, f := range files {
-		data, err := texts.ReadFile(path.Join("texts", f.Name()))
-		if err != nil {
-			panic(err)
-		}
-		r := reference{id: strings.TrimSuffix(f.Name(), ".txt"), body: tokens(string(data))}
-		for _, t := range titles[r.id] {
-			r.titles = append(r.titles, words(t))
-		}
-		out = append(out, r)
-	}
-	return out
-})

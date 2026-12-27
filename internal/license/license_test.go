@@ -17,19 +17,25 @@ import (
 func text(t *testing.T, id string) string {
 	t.Helper()
 	body := body(t, id)
-	if len(titles[id]) == 0 {
+	if len(openings[id].titles) == 0 {
 		return body
 	}
-	return titles[id][0] + "\n\nCopyright (c) 2024-2026 Some One <one@example.com>. All rights reserved.\n\n" + body
+	return openings[id].titles[0] + "\n\nCopyright (c) 2024-2026 Some One <one@example.com>. All rights reserved.\n\n" + body
 }
 
 func body(t *testing.T, id string) string {
+	t.Helper()
+	return strings.NewReplacer("%name", "Some One, Inc.", "%notice", "Copyright 2026 Some One, Inc.", "%[", "", "%]", "").
+		Replace(openings[id].mark(id, published(t, id)))
+}
+
+func published(t *testing.T, id string) string {
 	t.Helper()
 	data, err := texts.ReadFile("texts/" + id + ".txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.NewReplacer("%name", "Some One, Inc.", "%[", "", "%]", "").Replace(string(data))
+	return string(data)
 }
 
 func repo(files map[string]string) fs.FS {
