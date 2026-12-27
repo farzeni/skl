@@ -405,10 +405,13 @@ func (a *App) indexNotes(idx *vault.Index, plan *load.Plan) []note {
 func (a *App) skipNotes(p *load.Plan) []note {
 	notes := make([]note, 0, len(p.Skipped))
 	for _, sk := range p.Skipped {
+		if sk.Same {
+			continue
+		}
 		shown := a.shown(sk.Path)
 		n := note{
 			msg:  fmt.Sprintf("%s   skipped: %s is not in your vault", sk.Skill.Folder, shown),
-			hint: "move " + shown + " aside, then skl sync",
+			hint: moveAside(shown),
 		}
 		if !slices.Contains(notes, n) { // two skills with one folder name say the same
 			notes = append(notes, n)
@@ -416,6 +419,9 @@ func (a *App) skipNotes(p *load.Plan) []note {
 	}
 	return notes
 }
+
+// moveAside is the hint for a folder skl didn't create that's in the way.
+func moveAside(shown string) string { return "move " + shown + " aside, then skl sync" }
 
 // resolveError gives the errors of resolving selectors their ✗ line's hint. Words
 // that can't work were caught already, so these come from the vault, a set's file

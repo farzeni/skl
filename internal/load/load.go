@@ -66,6 +66,9 @@ type Change struct {
 type Skip struct {
 	Skill resolve.Skill
 	Path  string // the other skill's folder
+	// Same is a skip that changes nothing for an agent: the other folder, in the
+	// agents target, holds what the vault's skill does. It isn't worth a warning.
+	Same bool
 }
 
 // Plan is what loading a list of skills would do. Compute makes it and changes
@@ -149,14 +152,11 @@ func (p *Plan) planTarget(ctx context.Context, in Input, t config.Target, treeOf
 	held.recorded(t, in.Saved)
 	var wanted []resolve.Skill
 	if slices.Contains(in.Targets, t) {
-		res, skipped := in.Result.Skipping(func(s resolve.Skill) bool {
-			_, ok := held.foreignFor(s)
-			return ok
-		})
-		for _, s := range skipped {
-			f, _ := held.foreignFor(s)
-			p.Skipped = append(p.Skipped, Skip{Skill: s, Path: filepath.Join(dir, f)})
+		res, skipped, err := held.skipping(ctx, in, t, dir)
+		if err != nil {
+			return err
 		}
+		p.Skipped = append(p.Skipped, skipped...)
 		wanted = res.Skills
 		c.settled(res)
 	}
@@ -359,6 +359,55 @@ func (h held) foreignFor(s resolve.Skill) (string, bool) {
 	return f, ok
 }
 
+// skipping settles the clashes for a target whose folder, dir, is h: a skill can't
+// load where someone else's skill holds a name it needs. It returns what loads and
+// what it skipped.
+func (h held) skipping(ctx context.Context, in Input, t config.Target, dir string) (resolve.Result, []Skip, error) {
+	skips := map[resolve.Skill]Skip{}
+	var same []Skip // the ones with Same
+	var failed error
+	// The later of two skills that clash comes first here: it's the one that would
+	// have loaded. If someone else's folder is the same as that one, the earlier
+	// skill isn't missed either.
+	res, skipped := in.Result.Skipping(func(s resolve.Skill) bool {
+		f, ok := h.foreignFor(s)
+		if !ok {
+			return false
+		}
+		sk := Skip{Skill: s, Path: filepath.Join(dir, f)}
+		if t == config.Agents && failed == nil {
+			sk.Same = slices.ContainsFunc(same, func(o Skip) bool { return o.Path == sk.Path && o.Skill.Clashes(s) })
+			if !sk.Same {
+				sk.Same, failed = sameAsVault(ctx, sk.Path, in.Vault, s.String())
+			}
+			if sk.Same {
+				same = append(same, sk)
+			}
+		}
+		skips[s] = sk
+		return true
+	})
+	out := make([]Skip, len(skipped))
+	for i, s := range skipped {
+		out[i] = skips[s]
+	}
+	return res, out, failed
+}
+
+// sameAsVault reports whether someone else's folder has the contents of a vault
+// skill, group/folder. If either can't be read, they aren't known to be the same.
+func sameAsVault(ctx context.Context, path, vaultDir, skill string) (bool, error) {
+	theirs, err := SkillTree(ctx, path)
+	if err != nil {
+		return false, ctx.Err()
+	}
+	ours, err := SkillTree(ctx, filepath.Join(vaultDir, filepath.FromSlash(skill)))
+	if err != nil {
+		return false, ctx.Err()
+	}
+	return theirs == ours, nil
+}
+
 // recorded reads the copies in t's folder as if their .skl-copy.toml held saved.
 // A folder of someone else's that saved names is read as the copy an import would
 // make of it.
@@ -408,7 +457,7 @@ func scan(dir string) (held, error) {
 		}
 		h.others = append(h.others, name)
 		h.foreign[selector.Fold(name)] = name
-		if fm, err := readForeignName(path); err == nil && fm != "" {
+		if fm, err := readName(path); err == nil && fm != "" {
 			if _, taken := h.foreign[selector.Fold(fm)]; !taken {
 				h.foreign[selector.Fold(fm)] = name
 			}
@@ -436,9 +485,9 @@ func readManifest(e fs.DirEntry, path string) (Manifest, bool) {
 	return m, true
 }
 
-// readForeignName reads the frontmatter name of someone else's skill. Following a
+// readName reads the frontmatter name of the skill in a skills folder. Following a
 // link is fine; a pipe named SKILL.md would hang the read.
-func readForeignName(path string) (string, error) {
+func readName(path string) (string, error) {
 	file := filepath.Join(path, "SKILL.md")
 	info, err := os.Stat(file)
 	if err != nil {
