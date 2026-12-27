@@ -162,6 +162,9 @@ func TestCheckoutIsInert(t *testing.T) {
 	w.config("core.autocrlf", "true")
 	w.config("core.fsmonitor", filepath.Join(hooks, "post-checkout"))
 	w.config("submodule.recurse", "true")
+	w.config("core.symlinks", "false")
+	w.config("core.fileMode", "false")
+	w.config("core.eol", "crlf")
 	f := w.folder("", "pdf")
 	if exists(ran) {
 		t.Errorf("something ran: %s", read(t, ran))

@@ -304,6 +304,7 @@ func TestCacheIsReused(t *testing.T) {
 		t.Errorf("cloned again:\n%s", w.log)
 	}
 	// Files that aren't the author's don't stay.
+	w.config("core.ignoreStat", "true")
 	if err := os.WriteFile(filepath.Join(f.Dir, ".DS_Store"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}

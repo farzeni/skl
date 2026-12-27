@@ -109,6 +109,19 @@ func (g *Git) RunWith(ctx context.Context, dir, input string, settings []Setting
 	return g.run(ctx, dir, input, args, settingsEnv(settings))
 }
 
+// RunOffline is RunWith without input, for a command that must not contact a
+// remote. In a partial clone, any command that reads an object fetches it if it's
+// missing; here it fails at once instead. That holds on every git skl runs with:
+// GIT_NO_LAZY_FETCH alone needs git 2.45. It has the timeout too, but running out
+// of it isn't ErrUnreachable.
+func (g *Git) RunOffline(ctx context.Context, dir string, settings []Setting, args ...string) (string, error) {
+	if err := g.checkVersion(ctx); err != nil {
+		return "", err
+	}
+	env := append(settingsEnv(settings), "GIT_ALLOW_PROTOCOL=none", "GIT_NO_LAZY_FETCH=1")
+	return g.runMode(ctx, dir, "", args, env, modeOffline)
+}
+
 // settingsEnv is settings as git reads them from the environment, after any the
 // user's own environment holds.
 func settingsEnv(settings []Setting) []string {
@@ -125,6 +138,10 @@ func settingsEnv(settings []Setting) []string {
 }
 
 func (g *Git) run(ctx context.Context, dir, input string, args, extra []string) (string, error) {
+	return g.runMode(ctx, dir, input, args, extra, modeOf(args))
+}
+
+func (g *Git) runMode(ctx context.Context, dir, input string, args, extra []string, mode mode) (string, error) {
 	env := append(baseEnv(), extra...)
 	if ssh := g.sshCommand(ctx, dir); ssh != "" {
 		env = append(env, "GIT_SSH_COMMAND="+ssh)
@@ -132,11 +149,11 @@ func (g *Git) run(ctx context.Context, dir, input string, args, extra []string) 
 		// git would run even an empty GIT_SSH_COMMAND instead of GIT_SSH.
 		env = slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "GIT_SSH_COMMAND=") })
 	}
-	return g.exec(ctx, dir, input, args, env)
+	return g.exec(ctx, dir, input, args, env, mode)
 }
 
 // exec runs git with env as its whole environment.
-func (g *Git) exec(ctx context.Context, dir, input string, args, env []string) (string, error) {
+func (g *Git) exec(ctx context.Context, dir, input string, args, env []string, mode mode) (string, error) {
 	shown := make([]string, len(args)) // each on its own: an argument can hold a space
 	for i, arg := range args {
 		shown[i] = redact.URLs(arg)
@@ -149,8 +166,7 @@ func (g *Git) exec(ctx context.Context, dir, input string, args, env []string) (
 	}
 
 	runCtx, timeout := ctx, time.Duration(0)
-	mode := modeOf(args)
-	if mode == modeRemote {
+	if mode == modeRemote || mode == modeOffline {
 		timeout = g.Timeout
 		if timeout == 0 {
 			timeout = DefaultTimeout
@@ -170,7 +186,7 @@ func (g *Git) exec(ctx context.Context, dir, input string, args, env []string) (
 	// in the way of the next commit. WaitDelay kills a git that ignores the
 	// interrupt.
 	switch mode {
-	case modeRemote:
+	case modeRemote, modeOffline:
 		// git leads its own process group, so stopping it stops what it
 		// started, such as ssh or a credential helper, which would otherwise
 		// outlive skl. A background group can't read the terminal: a child that
@@ -224,7 +240,9 @@ func (g *Git) exec(ctx context.Context, dir, input string, args, env []string) (
 		// skl's own signal handler canceled ctx, or under WithoutCancel.
 		e.err = context.Canceled
 	case errors.Is(context.Cause(runCtx), errTimeout):
-		e.err, e.kind, e.reason = errTimeout, ErrUnreachable, "timed out"
+		if e.err = errTimeout; mode == modeRemote {
+			e.kind, e.reason = ErrUnreachable, "timed out"
+		}
 		e.msg = fmt.Sprintf("timed out after %s", timeout)
 	case errors.Is(err, exec.ErrNotFound):
 		return "", g.notFound()
@@ -257,6 +275,9 @@ const (
 	// modeQuiet is any other local command: its own group, no timeout,
 	// interrupted when ctx ends.
 	modeQuiet
+	// modeOffline is a command kept from contacting a remote (RunOffline). It runs
+	// as modeRemote does.
+	modeOffline
 )
 
 // terminalCommands may sign or run a hook that talks to the user. checkout and
@@ -352,7 +373,7 @@ func (g *Git) sshCommand(ctx context.Context, dir string) string {
 	if !ok {
 		// Exit 1 means unset. Any other failure, such as a dir that doesn't
 		// exist, is the main call's to report.
-		out, _ := g.exec(ctx, dir, "", []string{"config", "--get", "core.sshCommand"}, baseEnv())
+		out, _ := g.exec(ctx, dir, "", []string{"config", "--get", "core.sshCommand"}, baseEnv(), modeQuiet)
 		cfg = strings.TrimSpace(out)
 		if ctx.Err() == nil {
 			if g.sshCfg == nil {

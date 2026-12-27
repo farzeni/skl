@@ -54,17 +54,21 @@ func (k *Checkout) Folder(ctx context.Context, p string) (Folder, error) {
 	if err := k.check(ctx, entries, p); err != nil {
 		return Folder{}, err
 	}
-	t := target{pin: k.Commit, kind: Commit, hash: k.Commit}
-	err = k.clone.use(ctx, t, func() error {
-		if _, err := k.clone.commit(ctx, t); err != nil {
-			return err
-		}
-		return k.clone.checkout(ctx, k.Commit, p)
-	})
-	if err != nil {
+	if err := k.use(ctx, func() error { return k.clone.checkout(ctx, k.Commit, p) }); err != nil {
 		return Folder{}, err
 	}
 	return f, nil
+}
+
+// use runs step on a clone that holds the commit.
+func (k *Checkout) use(ctx context.Context, step func() error) error {
+	t := target{pin: k.Commit, kind: Commit, hash: k.Commit}
+	return k.clone.use(ctx, t, func() error {
+		if _, err := k.clone.commit(ctx, t); err != nil {
+			return err
+		}
+		return step()
+	})
 }
 
 // checkout puts the commit's files on disk: those of the folders asked for so
@@ -83,7 +87,7 @@ func (cl *clone) checkout(ctx context.Context, commit, p string) error {
 
 // widen adds p to the sparse checkout.
 func (cl *clone) widen(ctx context.Context, p string) error {
-	sparse, err := cl.run(ctx, "config", "--type=bool", "--get", "core.sparseCheckout")
+	sparse, err := cl.local(ctx, "config", "--type=bool", "--get", "core.sparseCheckout")
 	if ge, ok := errors.AsType[*gitx.Error](err); ok && ge.Code != 1 || !ok && err != nil {
 		return err
 	}
@@ -136,11 +140,14 @@ func (k *Checkout) list(ctx context.Context) ([]entry, error) {
 	if k.entries != nil {
 		return k.entries, nil
 	}
-	root, err := k.clone.run(ctx, "rev-parse", "--verify", k.Commit+"^{tree}")
-	if err != nil {
-		return nil, err
-	}
-	out, err := k.clone.run(ctx, "ls-tree", "-r", "-t", "-z", "--full-tree", k.Commit)
+	var root, out string
+	err := k.use(ctx, func() (err error) {
+		if root, err = k.clone.local(ctx, "rev-parse", "--verify", k.Commit+"^{tree}"); err != nil {
+			return err
+		}
+		out, err = k.clone.local(ctx, "ls-tree", "-r", "-t", "-z", "--full-tree", k.Commit)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +247,15 @@ func staysInside(rel, target string) bool {
 
 // read returns the files with these hashes, except those larger than limit. It
 // fetches the missing ones in one go; git on its own would fetch each apart.
-func (k *Checkout) read(ctx context.Context, hashes []string, limit int64) (map[string][]byte, error) {
+func (k *Checkout) read(ctx context.Context, hashes []string, limit int64) (files map[string][]byte, err error) {
+	err = k.use(ctx, func() error {
+		files, err = k.readFiles(ctx, hashes, limit)
+		return err
+	})
+	return files, err
+}
+
+func (k *Checkout) readFiles(ctx context.Context, hashes []string, limit int64) (map[string][]byte, error) {
 	files := map[string][]byte{}
 	if len(hashes) == 0 {
 		return files, nil
