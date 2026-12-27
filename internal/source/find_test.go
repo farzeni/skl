@@ -86,6 +86,30 @@ func TestFind(t *testing.T) {
 	}
 }
 
+// A name no folder has reads every SKILL.md: in one fetch, not one for each.
+func TestNamesComeInOneFetch(t *testing.T) {
+	w := newWorld(t)
+	for _, n := range []string{"a", "b", "c", "d", "e"} {
+		w.skill("skills/"+n, "name-"+n)
+	}
+	w.push()
+	k := w.fetch("")
+	trace := filepath.Join(w.home, "trace")
+	t.Setenv("GIT_TRACE", trace)
+	if p, err := k.Find(t.Context(), "name-c"); err != nil || p != "skills/c" {
+		t.Fatalf("Find = %q, %v", p, err)
+	}
+	fetches := 0
+	for line := range strings.Lines(read(t, trace)) {
+		if strings.Contains(line, "built-in: git") && strings.Contains(line, " fetch ") {
+			fetches++
+		}
+	}
+	if fetches != 1 {
+		t.Errorf("%d fetches, want 1:\n%s", fetches, read(t, trace))
+	}
+}
+
 // docs/reference/repos.md: "If the whole repo is one skill, end the reference
 // with //".
 func TestWholeRepo(t *testing.T) {

@@ -211,6 +211,15 @@ func (cl *clone) runInput(ctx context.Context, input string, args ...string) (st
 	return cl.git.RunWith(ctx, cl.tree(), input, cl.settings, args...)
 }
 
+// fetchFiles brings the files with these hashes in one go. It tells the server
+// nothing about what's here (noop): the server would take the files of a commit
+// skl has for files skl has, and send none.
+func (cl *clone) fetchFiles(ctx context.Context, hashes string) error {
+	_, err := cl.runInput(ctx, hashes, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "--quiet", "--no-tags",
+		"--no-write-fetch-head", "--filter=blob:none", "--stdin", "origin")
+	return err
+}
+
 // target is what a pin names on the remote.
 type target struct {
 	pin  string

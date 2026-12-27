@@ -246,9 +246,7 @@ func (k *Checkout) read(ctx context.Context, hashes []string, limit int64) (map[
 		return files, nil
 	}
 	input := strings.Join(hashes, "\n") + "\n"
-	_, err := k.clone.runInput(ctx, input, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
-		"--filter=blob:none", "--stdin", "origin")
-	if err != nil && !broken(ctx, err) {
+	if err := k.clone.fetchFiles(ctx, input); err != nil && !broken(ctx, err) {
 		return nil, err
 	}
 	// If the server won't give files by hash, it sent them all with the commit;
