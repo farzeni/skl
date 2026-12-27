@@ -1159,15 +1159,20 @@ func TestRunWith(t *testing.T) {
 	t.Setenv("GIT_CONFIG_VALUE_0", "kept")
 	var log bytes.Buffer
 	g := New(slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	settings := []Setting{{"user.name", "Other"}, {"url.https://you:s3cret@example.com/.insteadOf", "x:"}}
-	out, err := g.RunWith(t.Context(), home, "", settings, "config", "--get-regexp", "^(user.name|skl.env|url.*)$")
+	// What git sets for a program it runs under git -c.
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'user.name'='Alias' 'skl.alias'='kept'")
+	settings := []Setting{{"user.name", "Other"}, {"skl.odd", `a'b = "c"!`}, {"url.https://you:s3cret@example.com/.insteadOf", "x:"}}
+	out, err := g.RunWith(t.Context(), home, "", settings, "config", "--get-regexp", "^(skl.*|url.*)$")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"user.name Other\n", "skl.env kept\n", "url.https://you:s3cret@example.com/.insteadof x:\n"} {
+	for _, want := range []string{"skl.env kept\n", "skl.alias kept\n", "skl.odd a'b = \"c\"!\n", "url.https://you:s3cret@example.com/.insteadof x:\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in %q", want, out)
 		}
+	}
+	if out, err := g.RunWith(t.Context(), home, "", settings, "config", "user.name"); err != nil || out != "Other\n" {
+		t.Errorf("user.name = %q, %v", out, err)
 	}
 	if strings.Contains(log.String(), "s3cret") {
 		t.Errorf("the log holds a setting: %s", log.String())
@@ -1175,7 +1180,7 @@ func TestRunWith(t *testing.T) {
 	if out, err := g.RunWith(t.Context(), home, "a\n", nil, "stripspace"); err != nil || out != "a\n" {
 		t.Errorf("RunWith(stripspace) = %q, %v", out, err)
 	}
-	if out, err := g.Run(t.Context(), home, "config", "user.name"); err != nil || out != "Test\n" {
+	if out, err := g.Run(t.Context(), home, "config", "user.name"); err != nil || out != "Alias\n" {
 		t.Errorf("the next call: %q, %v", out, err)
 	}
 }

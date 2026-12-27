@@ -19,7 +19,6 @@ import (
 	"os"
 	"os/exec"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -97,8 +96,8 @@ func (g *Git) RunWithIndex(ctx context.Context, dir, index string, args ...strin
 // Setting is one git config setting, for RunWith.
 type Setting struct{ Key, Value string }
 
-// RunWith is RunInput with settings for this one call. They win over every config
-// file, and git passes them on to what it starts, such as the fetch of a partial
+// RunWith is RunInput with settings for this one call. They win over every other
+// setting, in files or in the environment, and git passes them on to what it starts, such as the fetch of a partial
 // clone's missing files. They travel in the environment, so they are neither in
 // the arguments, which other users can list, nor in the debug log, nor in an
 // *Error: a key may hold a password (url.<url>.insteadOf).
@@ -122,19 +121,20 @@ func (g *Git) RunOffline(ctx context.Context, dir string, settings []Setting, ar
 	return g.runMode(ctx, dir, "", args, env, modeOffline)
 }
 
-// settingsEnv is settings as git reads them from the environment, after any the
-// user's own environment holds.
+// settingsEnv is settings as git itself hands -c settings to what it starts, after
+// any already there: a git alias or hook that runs skl may carry some, and the last
+// one wins. GIT_CONFIG_COUNT would lose to them.
 func settingsEnv(settings []Setting) []string {
-	n, err := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
-	if err != nil || n < 0 {
-		n = 0
+	const name = "GIT_CONFIG_PARAMETERS"
+	var all []string
+	if had := os.Getenv(name); had != "" {
+		all = append(all, had)
 	}
-	env := make([]string, 0, 2*len(settings)+1)
-	for i, s := range settings {
-		k := strconv.Itoa(n + i)
-		env = append(env, "GIT_CONFIG_KEY_"+k+"="+s.Key, "GIT_CONFIG_VALUE_"+k+"="+s.Value)
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	for _, s := range settings {
+		all = append(all, quote(s.Key)+"="+quote(s.Value))
 	}
-	return append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(n+len(settings)))
+	return []string{name + "=" + strings.Join(all, " ")}
 }
 
 func (g *Git) run(ctx context.Context, dir, input string, args, extra []string) (string, error) {

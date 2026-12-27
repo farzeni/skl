@@ -21,14 +21,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
-	"time"
 
 	"github.com/farzeni/skl/internal/gitx"
 	"github.com/farzeni/skl/internal/ref"
@@ -40,6 +37,12 @@ var (
 	ErrNoDefaultBranch = errors.New("has no default branch")
 	// ErrBadRepo is a repo whose host or path can't be a folder in the cache.
 	ErrBadRepo = errors.New("can't be kept in the cache")
+	// ErrLink is a link inside the cache, on the way to a clone. It may lead to a
+	// repo of the user's, so skl uses nothing behind it. The cache itself may be one.
+	ErrLink = errors.New("is a link inside skl's cache")
+	// ErrNotOurs is a repo where a clone would be, without the mark skl leaves in
+	// the clones it makes. skl neither uses it nor deletes it.
+	ErrNotOurs = errors.New("is in skl's cache, but skl didn't make it")
 )
 
 // PinError is a pin that names nothing in the repo.
@@ -89,9 +92,6 @@ func (c *Cache) Fetch(ctx context.Context, repo ref.Repo, pin string) (*Checkout
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(c.dir, 0o755); err != nil {
-		return nil, fmt.Errorf("cache: %w", err)
-	}
 	t, err := cl.resolve(ctx, pin)
 	if err != nil {
 		return nil, err
@@ -112,32 +112,35 @@ func (c *Cache) Fetch(ctx context.Context, repo ref.Repo, pin string) (*Checkout
 // they could take the place of another repo's clone, since one repo's path can
 // lie inside another's (~/code and ~/code/skills).
 type clone struct {
-	git      *gitx.Git
-	cache    string
-	gitDir   string
-	url      string // what git is given and keeps: no password
-	settings []gitx.Setting
+	git    *gitx.Git
+	cache  string // links resolved
+	rel    string // gitDir, inside the cache
+	gitDir string
+	url    string         // what git is given and keeps: no password
+	secret []gitx.Setting // the URL with its password, if it has one
 }
 
-// settings keep a checkout to the bytes, modes and links in the commit, and git to
+// pinned keep a checkout to the bytes, modes and links in the commit, and git to
 // the one repo it was asked for, whatever the user's git config says. What depends
 // on the disk (core.ignoreCase, core.precomposeUnicode) is left as git found it.
-var settings = []gitx.Setting{
-	{Key: "core.autocrlf", Value: "false"},
-	{Key: "core.eol", Value: "lf"},
-	{Key: "core.fileMode", Value: "true"},
-	{Key: "core.symlinks", Value: "true"},
-	{Key: "core.hooksPath", Value: os.DevNull},
-	{Key: "core.fsmonitor", Value: "false"},
-	{Key: "core.protectHFS", Value: "true"},
-	{Key: "core.protectNTFS", Value: "true"},
-	{Key: "core.sparseCheckoutCone", Value: "true"},
-	{Key: "submodule.recurse", Value: "false"},
-	{Key: "fetch.recurseSubmodules", Value: "false"},
-	{Key: "protocol.ext.allow", Value: "never"},
+// They go in as -c, which wins over every config file and over the settings a git
+// alias or hook hands to an skl it runs.
+var pinned = []string{
+	"core.autocrlf=false",
+	"core.eol=lf",
+	"core.fileMode=true",
+	"core.symlinks=true",
+	"core.hooksPath=" + os.DevNull,
+	"core.fsmonitor=false",
+	"core.protectHFS=true",
+	"core.protectNTFS=true",
+	"core.sparseCheckoutCone=true",
+	"submodule.recurse=false",
+	"fetch.recurseSubmodules=false",
+	"protocol.ext.allow=never",
 	// The commits skl uses are few, and no git may go on running after skl.
-	{Key: "gc.auto", Value: "0"},
-	{Key: "maintenance.auto", Value: "false"},
+	"gc.auto=0",
+	"maintenance.auto=false",
 }
 
 // attributes, in the clone's info/attributes, win over every .gitattributes in
@@ -149,17 +152,22 @@ func (c *Cache) clone(repo ref.Repo) (*clone, error) {
 	if err != nil {
 		return nil, err
 	}
-	cl := &clone{
-		git:      c.git,
-		cache:    c.dir,
-		gitDir:   filepath.Join(c.dir, rel, ".git"),
-		settings: settings,
+	// The cache, or ~/.skl, may be a link. It's followed here, once; below it no
+	// link is (cacheRoot).
+	if err := os.MkdirAll(c.dir, 0o755); err != nil {
+		return nil, fmt.Errorf("cache: %w", err)
 	}
+	dir, err := filepath.EvalSymlinks(c.dir)
+	if err != nil {
+		return nil, fmt.Errorf("cache: %w", err)
+	}
+	cl := &clone{git: c.git, cache: dir, rel: filepath.Join(rel, ".git")}
+	cl.gitDir = filepath.Join(dir, cl.rel)
 	full := remoteURL(repo)
 	cl.url = withoutPassword(full)
 	if cl.url != full {
 		// git keeps the short URL and reaches the full one.
-		cl.settings = append(slices.Clone(settings), gitx.Setting{Key: "url." + full + ".insteadOf", Value: cl.url})
+		cl.secret = []gitx.Setting{{Key: "url." + full + ".insteadOf", Value: cl.url}}
 	}
 	return cl, nil
 }
@@ -218,15 +226,26 @@ func (cl *clone) run(ctx context.Context, args ...string) (string, error) {
 }
 
 func (cl *clone) runInput(ctx context.Context, input string, args ...string) (string, error) {
-	args = append([]string{"--git-dir=" + cl.gitDir, "--work-tree=" + cl.tree()}, args...)
-	return cl.git.RunWith(ctx, cl.tree(), input, cl.settings, args...)
+	return cl.git.RunWith(ctx, cl.tree(), input, cl.secret, cl.args(args)...)
 }
 
 // local runs a git that works only on what's in the clone. It never fetches what's
 // missing: a damaged clone is made again instead.
 func (cl *clone) local(ctx context.Context, args ...string) (string, error) {
-	args = append([]string{"--git-dir=" + cl.gitDir, "--work-tree=" + cl.tree()}, args...)
-	return cl.git.RunOffline(ctx, cl.tree(), cl.settings, args...)
+	return cl.git.RunOffline(ctx, cl.tree(), cl.secret, cl.args(args)...)
+}
+
+func (cl *clone) args(args []string) []string {
+	return withPins(append([]string{"--git-dir=" + cl.gitDir, "--work-tree=" + cl.tree()}, args...))
+}
+
+// withPins puts the pinned settings before git's arguments.
+func withPins(args []string) []string {
+	all := make([]string, 0, 2*len(pinned)+len(args))
+	for _, setting := range pinned {
+		all = append(all, "-c", setting)
+	}
+	return append(all, args...)
 }
 
 // fetchFiles brings the files with these hashes in one go. It tells the server
@@ -258,7 +277,7 @@ func (cl *clone) resolve(ctx context.Context, pin string) (target, error) {
 	if pin != "" {
 		args = append(args, tag, tag+"^{}", branch)
 	}
-	out, err := cl.git.RunWith(ctx, cl.cache, "", cl.settings, args...)
+	out, err := cl.git.RunWith(ctx, cl.cache, "", cl.secret, withPins(args)...)
 	if err != nil {
 		return target{}, err
 	}
@@ -298,8 +317,19 @@ func (cl *clone) resolve(ctx context.Context, pin string) (target, error) {
 // left locked or half written, use makes it again and retries: the cache holds
 // nothing that can't be fetched again.
 func (cl *clone) use(ctx context.Context, t target, step func() error) error {
-	_, err := os.Lstat(cl.gitDir)
-	if err == nil {
+	root, err := openRoot(cl.cache)
+	if err != nil {
+		return err
+	}
+	defer root.close()
+	found, err := root.ours(cl.rel)
+	if err != nil {
+		return err
+	}
+	if found {
+		if err = root.noLinks(filepath.Join(cl.rel, "tree")); err != nil {
+			return err
+		}
 		if err = cl.sound(); err == nil {
 			err = cl.setURL(ctx)
 		}
@@ -309,13 +339,11 @@ func (cl *clone) use(ctx context.Context, t target, step func() error) error {
 		if !broken(ctx, err) {
 			return err
 		}
-		if err := os.RemoveAll(cl.gitDir); err != nil {
-			return fmt.Errorf("cache: %w", err)
+		if err := root.remove(cl.rel); err != nil {
+			return err
 		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("cache: %w", err)
 	}
-	if err := cl.make(ctx, t); err != nil {
+	if err := cl.make(ctx, root, t); err != nil {
 		return err
 	}
 	return step()
@@ -324,15 +352,11 @@ func (cl *clone) use(ctx context.Context, t target, step func() error) error {
 // errDamaged is a clone that skl didn't leave like this.
 var errDamaged = errors.New("cache: a damaged clone")
 
-// sound checks what git wouldn't. The files must be in a real folder: through a
-// link, a checkout would write and delete outside the cache. And every pack must be
-// whole: git doesn't notice one that a crash cut short, and fetches what it held
-// over and over.
+// sound checks what git wouldn't: that every pack is whole. git doesn't notice one
+// that a crash cut short, and fetches what it held over and over.
 func (cl *clone) sound() error {
-	for _, dir := range []string{cl.gitDir, cl.tree()} {
-		if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
-			return errDamaged
-		}
+	if info, err := os.Lstat(cl.tree()); err != nil || !info.IsDir() {
+		return errDamaged
 	}
 	indexes, err := filepath.Glob(filepath.Join(cl.gitDir, "objects", "pack", "*.idx"))
 	if err != nil {
@@ -393,13 +417,13 @@ func (cl *clone) setURL(ctx context.Context) error {
 
 // make clones the repo with nothing checked out. It works in a folder of its own
 // and moves the result into place, so an interrupted clone is never found.
-func (cl *clone) make(ctx context.Context, t target) (err error) {
-	cl.sweep()
-	tmp, err := os.MkdirTemp(cl.cache, ".new-")
+func (cl *clone) make(ctx context.Context, root *cacheRoot, t target) (err error) {
+	root.sweep()
+	tmp, err := root.temp()
 	if err != nil {
-		return fmt.Errorf("cache: %w", err)
+		return err
 	}
-	defer func() { _ = os.RemoveAll(tmp) }()
+	defer func() { _ = root.remove(tmp) }()
 	args := []string{
 		"clone", "--quiet", "--depth", "1", "--filter=blob:none", "--sparse", "--no-checkout",
 		"--no-tags", "--template=", "--origin", "origin", "--no-reject-shallow",
@@ -407,34 +431,11 @@ func (cl *clone) make(ctx context.Context, t target) (err error) {
 	if t.kind == Branch || t.kind == Tag {
 		args = append(args, "--branch="+t.pin)
 	}
-	args = append(args, "--", cl.url, filepath.Join(tmp, "repo"))
-	if _, err := cl.git.RunWith(ctx, cl.cache, "", cl.settings, args...); err != nil {
+	args = append(args, "--", cl.url, filepath.Join(cl.cache, tmp, "repo"))
+	if _, err := cl.git.RunWith(ctx, cl.cache, "", cl.secret, withPins(args)...); err != nil {
 		return err
 	}
-	made := filepath.Join(tmp, "repo", ".git")
-	for _, dir := range []string{filepath.Join(made, "info"), filepath.Join(made, "tree"), filepath.Dir(cl.gitDir)} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return fmt.Errorf("cache: %w", err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(made, "info", "attributes"), []byte(attributes), 0o644); err != nil {
-		return fmt.Errorf("cache: %w", err)
-	}
-	if err := os.Rename(made, cl.gitDir); err != nil {
-		return fmt.Errorf("cache: %w", err)
-	}
-	return nil
-}
-
-// sweep removes what a killed skl left of a clone it was making. The age leaves
-// alone a clone being made now, for another repo.
-func (cl *clone) sweep() {
-	old, _ := filepath.Glob(filepath.Join(cl.cache, ".new-*"))
-	for _, dir := range old {
-		if info, err := os.Lstat(dir); err == nil && time.Since(info.ModTime()) > 24*time.Hour {
-			_ = os.RemoveAll(dir)
-		}
-	}
+	return root.place(filepath.Join(tmp, "repo", ".git"), cl.rel)
 }
 
 // kept is the ref that marks a commit as fetched with its trees. Asking for the

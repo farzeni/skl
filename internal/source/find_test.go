@@ -165,6 +165,13 @@ func TestCheckoutIsInert(t *testing.T) {
 	w.config("core.symlinks", "false")
 	w.config("core.fileMode", "false")
 	w.config("core.eol", "crlf")
+	// What git sets for an skl that an alias runs under git -c, as git itself sets it.
+	params := w.git(w.home, "-c", "core.symlinks=false", "-c", "core.hooksPath="+hooks, "-c", "core.autocrlf=true",
+		"-c", `alias.x=!printf %s "$GIT_CONFIG_PARAMETERS"`, "x")
+	if !strings.Contains(params, hooks) {
+		t.Fatalf("git handed over %q", params)
+	}
+	t.Setenv("GIT_CONFIG_PARAMETERS", params)
 	f := w.folder("", "pdf")
 	if exists(ran) {
 		t.Errorf("something ran: %s", read(t, ran))
