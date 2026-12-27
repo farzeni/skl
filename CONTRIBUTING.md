@@ -105,3 +105,9 @@ A part that depends on someone else's service, tool or file format lives in `thi
 ## Workflow
 
 Work is tracked on the [SKL Board](https://github.com/users/farzeni/projects/1): one card, one branch, one PR that says `Closes #<card>`. Never commit to `main`. Merge `main` into your branch when you need it; don't rebase or force-push a pushed branch.
+
+## Releases
+
+Only the maintainer pushes tags. To release, pick a commit on `main` whose CI passed, tag it `vX.Y.Z` and push the tag. The release workflow builds the binaries and publishes them as a GitHub release. A tag with a suffix, such as `v0.1.0-rc.1`, publishes a pre-release.
+
+The workflow stops before it builds if the commit isn't on `main` or CI hasn't passed on it. To check a commit before you tag it: `git fetch`, then `.github/scripts/check-release-commit.sh <commit>` (it needs `gh`, logged in).
