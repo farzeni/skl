@@ -1,6 +1,8 @@
 package load
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -60,9 +62,16 @@ func TestHoldsSkills(t *testing.T) {
 		{"more", both, agents, 1},  // in the second target
 		{"more", both[:1], "", 0},  // a target that isn't on
 	} {
-		dir, n, err := HoldsSkills(home, tt.targets, tt.name)
+		dir, n, err := HoldsSkills(t.Context(), home, tt.targets, tt.name)
 		if err != nil || dir != tt.dir || n != tt.n {
 			t.Errorf("HoldsSkills(%q, %v) = %q, %d, %v; want %q, %d", tt.name, tt.targets, dir, n, err, tt.dir, tt.n)
 		}
+	}
+
+	// Ctrl-C stops the walk (CONTRIBUTING.md "Context").
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, n, err := HoldsSkills(ctx, home, both, "tools"); !errors.Is(err, context.Canceled) || n != 0 {
+		t.Errorf("canceled HoldsSkills = %d, %v; want 0, context.Canceled", n, err)
 	}
 }

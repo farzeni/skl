@@ -46,7 +46,7 @@ func (a *App) Import(ctx context.Context, names []string, group string, dryRun b
 		if err != nil {
 			return false, err
 		}
-		found, err := a.findImports(idx, root, names)
+		found, err := a.findImports(ctx, idx, root, names)
 		if err != nil {
 			return false, err
 		}
@@ -112,7 +112,7 @@ func (a *App) importDryRun(ctx context.Context, names []string, group, root stri
 	if err != nil {
 		return err
 	}
-	found, err := a.findImports(idx, root, names)
+	found, err := a.findImports(ctx, idx, root, names)
 	if err != nil {
 		return err
 	}
@@ -126,7 +126,7 @@ func (a *App) importDryRun(ctx context.Context, names []string, group, root stri
 
 // findImports finds each name in the targets' folders, the first target first. A
 // name the vault already has, as a folder or a frontmatter name, stops the import.
-func (a *App) findImports(idx *vault.Index, root string, names []string) ([]load.Foreign, error) {
+func (a *App) findImports(ctx context.Context, idx *vault.Index, root string, names []string) ([]load.Foreign, error) {
 	all, err := load.Foreigners(root, a.cfg.Targets)
 	if err != nil {
 		return nil, a.shownPaths(err)
@@ -135,7 +135,7 @@ func (a *App) findImports(idx *vault.Index, root string, names []string) ([]load
 	for _, name := range names {
 		i := slices.IndexFunc(all, func(f load.Foreign) bool { return selector.Fold(f.Folder) == selector.Fold(name) })
 		if i < 0 {
-			if err := a.holdsSkills(root, name); err != nil {
+			if err := a.holdsSkills(ctx, root, name); err != nil {
 				return nil, err
 			}
 			if s, ok := vaultSkillNamed(idx, name, ""); ok {
@@ -160,8 +160,8 @@ func (a *App) findImports(idx *vault.Index, root string, names []string) ([]load
 
 // holdsSkills is the ✗ line for a folder that isn't a skill but has some inside: skl
 // imports only top-level skill folders (docs/guide/skills.md "Add a skill you made").
-func (a *App) holdsSkills(root, name string) error {
-	dir, n, err := load.HoldsSkills(root, a.cfg.Targets, name)
+func (a *App) holdsSkills(ctx context.Context, root, name string) error {
+	dir, n, err := load.HoldsSkills(ctx, root, a.cfg.Targets, name)
 	if err != nil {
 		return a.shownPaths(err)
 	}

@@ -1,6 +1,7 @@
 package load
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,7 +15,7 @@ import (
 // HoldsSkills finds, in the targets' folders, a folder named name that isn't a skill
 // but has skills somewhere inside it. It returns the target's skills folder and how
 // many it holds, or 0 if there is no such folder.
-func HoldsSkills(homeRoot string, targets []config.Target, name string) (dir string, n int, err error) {
+func HoldsSkills(ctx context.Context, homeRoot string, targets []config.Target, name string) (dir string, n int, err error) {
 	for _, t := range targets {
 		dir := SkillsDir(homeRoot, t)
 		h, err := scan(dir)
@@ -29,7 +30,11 @@ func HoldsSkills(homeRoot string, targets []config.Target, name string) (dir str
 		if isSkill(path) {
 			continue
 		}
-		if n := countSkills(path); n > 0 {
+		n, err := countSkills(ctx, path)
+		if err != nil {
+			return "", 0, err
+		}
+		if n > 0 {
 			return dir, n, nil
 		}
 	}
@@ -38,15 +43,18 @@ func HoldsSkills(homeRoot string, targets []config.Target, name string) (dir str
 
 // countSkills counts the skills under root, at any depth. Hidden folders are skipped,
 // and so is what's inside a skill. root may be a link, and so may a skill; no other
-// link is followed, so a loop can't trap it. What can't be read isn't counted.
-func countSkills(root string) int {
+// link is followed, so a loop can't trap it. What can't be read isn't counted: the
+// only error is ctx's.
+func countSkills(ctx context.Context, root string) (int, error) {
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return 0
+		return 0, ctx.Err()
 	}
 	n := 0
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
 		case err != nil:
 			return nil // WalkDir goes on without the folder it couldn't read
 		case path == root:
@@ -64,5 +72,5 @@ func countSkills(root string) int {
 		}
 		return nil
 	})
-	return n
+	return n, err
 }
